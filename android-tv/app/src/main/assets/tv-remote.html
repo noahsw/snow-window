@@ -255,6 +255,20 @@
           <span style="color:var(--muted);">Uses your Nano Banana 3 grayscale depth map (white = close, black = far sky).</span>
         </span>
       </label>
+      <label class="radio-row">
+        <input id="sceneDetailChk" type="checkbox" checked />
+        <span>
+          <strong>Lighter snow</strong><br />
+          <span style="color:var(--muted);">Lets some of the real leaves and rooftops show through. Off gives thicker, whiter snow.</span>
+        </span>
+      </label>
+      <label class="radio-row">
+        <input id="naturalDriftChk" type="checkbox" checked />
+        <span>
+          <strong>Distant snowfall</strong><br />
+          <span style="color:var(--muted);">Snow falls all the way down the street, and each flake drifts on its own. Off brings back larger, closer flakes.</span>
+        </span>
+      </label>
       <div class="row">
         <button class="btn primary" id="genDepthBtn" type="button">Generate 3D Depth Map (~3¢)</button>
         <button class="btn" id="clearDepthBtn" type="button">Clear Depth</button>
@@ -483,6 +497,8 @@ function renderState() {
   if ($('depthOccChk') && document.activeElement !== $('depthOccChk')) {
     $('depthOccChk').checked = state.depthOcclusion !== false;
   }
+  $('sceneDetailChk').checked = state.sceneDetail !== false;
+  $('naturalDriftChk').checked = state.naturalDrift !== false;
   renderTwinStatus(twinStatus);
 }
 
@@ -617,6 +633,8 @@ $('twinCompareBtn').onclick = () => sendPatch({ splitCompare: !state.splitCompar
 $('audioBtn').onclick = () => sendPatch({ audioEnabled: !state.audioEnabled }, true);
 $('autoCaptureChk').onchange = (e) => sendPatch({ autoCaptureTwins: e.target.checked }, true);
 $('depthOccChk').onchange = (e) => sendPatch({ depthOcclusion: e.target.checked }, true);
+$('sceneDetailChk').onchange = (e) => sendPatch({ sceneDetail: e.target.checked }, true);
+$('naturalDriftChk').onchange = (e) => sendPatch({ naturalDrift: e.target.checked }, true);
 $('genDepthBtn').onclick = async () => {
   const btn = $('genDepthBtn');
   const msg = $('depthMsg');

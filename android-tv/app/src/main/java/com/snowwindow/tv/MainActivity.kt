@@ -181,6 +181,7 @@ class MainActivity : Activity() {
                     .put("rendererHasNightTwin", renderer.hasLoadedNightTwin)
                     .put("rendererHasDepth", renderer.hasLoadedDepth)
                     .put("nightBlend", renderer.currentNightBlend.toDouble())
+                    .put("fps", renderer.measuredFps.toDouble())
                 override fun onTwinUpdated(slot: String) {
                     renderer.requestTwinReload()
                     when (slot) {

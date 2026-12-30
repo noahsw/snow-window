@@ -26,6 +26,8 @@ data class SnowState(
     val autoCaptureTwins: Boolean = false,
     val autoCaptureCount: Int = 0,
     val depthOcclusion: Boolean = true,
+    val sceneDetail: Boolean = true,      // let fine real detail (leaves, tiles) show through the snow
+    val naturalDrift: Boolean = true,     // flakes wander independently instead of along shared waves
     val audioEnabled: Boolean = false,
     val windVolume: Float = 0.55f,
     val fireplaceVolume: Float = 0.35f,
@@ -86,6 +88,8 @@ data class SnowState(
             autoCaptureTwins = if (patch.has("autoCaptureTwins")) patch.optBoolean("autoCaptureTwins", autoCaptureTwins) else autoCaptureTwins,
             autoCaptureCount = newAutoCaptureCount,
             depthOcclusion = if (patch.has("depthOcclusion")) patch.optBoolean("depthOcclusion", depthOcclusion) else depthOcclusion,
+            sceneDetail = if (patch.has("sceneDetail")) patch.optBoolean("sceneDetail", sceneDetail) else sceneDetail,
+            naturalDrift = if (patch.has("naturalDrift")) patch.optBoolean("naturalDrift", naturalDrift) else naturalDrift,
             audioEnabled = if (patch.has("audioEnabled")) patch.optBoolean("audioEnabled", audioEnabled) else audioEnabled,
             windVolume = optUnit("windVolume", windVolume),
             fireplaceVolume = optUnit("fireplaceVolume", fireplaceVolume),
@@ -115,6 +119,8 @@ data class SnowState(
         put("autoCaptureTwins", autoCaptureTwins)
         put("autoCaptureCount", autoCaptureCount)
         put("depthOcclusion", depthOcclusion)
+        put("sceneDetail", sceneDetail)
+        put("naturalDrift", naturalDrift)
         put("audioEnabled", audioEnabled)
         put("windVolume", windVolume.toDouble())
         put("fireplaceVolume", fireplaceVolume.toDouble())
