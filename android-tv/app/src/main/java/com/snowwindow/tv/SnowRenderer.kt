@@ -479,6 +479,7 @@ class SnowRenderer(
         bindTex(8, bgCoarseTex, maskProg, "u_sceneCoarse")
         val night = hasNightTwin && smoothNightBlend > 0.5f
         bindTex(9, if (night) snowTwinNightTex else snowTwinTex, maskProg, "u_snowy")
+        bindTex(10, lowTex, maskProg, "u_live")
         GLES30.glUniform2f(loc(maskProg, "u_twinOffset"), twinOffX, twinOffY)
         drawTo(maskFbo, bgW, bgH)
     }
@@ -1269,15 +1270,19 @@ uniform sampler2D u_scene;
 uniform sampler2D u_liveCoarse;
 uniform sampler2D u_sceneCoarse;
 uniform sampler2D u_snowy;
+uniform sampler2D u_live;
 uniform vec2 u_twinOffset;
-// How far the snowy image is from plain snow here (snow is white, or blue in shade), averaged over a few pixels
-float snowyColour() {
+// The snowy image here, averaged over a few pixels
+vec3 snowyArea() {
     vec3 c = vec3(0.0);
     for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++)
         c += textureLod(u_snowy, clamp(v_uv + u_twinOffset + vec2(float(x), float(y)) * vec2(0.002, 0.0035), 0.001, 0.999), 0.0).rgb;
-    c /= 9.0;
-    return (max(c.r, c.g) - c.b) / max(max(c.r, max(c.g, c.b)), 0.05);
+    return c / 9.0;
 }
+// How far a colour is from plain snow, which is white, or blue in shade
+float snowyColour(vec3 c) { return (max(c.r, c.g) - c.b) / max(max(c.r, max(c.g, c.b)), 0.05); }
+// Grass stays greener than it is red or blue in sun and in shade; walls, roads, skin and most vehicles do not
+float green(vec3 c) { return min(c.g - c.b, c.g - 0.9 * c.r) / max(c.g, 0.05); }
 float saturation(vec3 c) {
     float hi = max(c.r, max(c.g, c.b));
     return (hi - min(c.r, min(c.g, c.b))) / max(hi, 0.05);
@@ -1300,8 +1305,21 @@ void main() {
     // Colourful detail (leaves, tiles) may show; dark overhead wires would only blur against their snowy copies
     float detail = texture(u_detail, v_uv).r * 0.75 * smoothstep(0.06, 0.22, saturation(texture(u_scene, v_uv).rgb));
     // Never on solid snow: a lawn's edge is colourful and finely textured too, but it should stay covered
-    detail *= smoothstep(0.05, 0.18, snowyColour());
-    outColor = vec4(max(moving, detail), 0.0, 0.0, 1.0);
+    vec3 snowy = snowyArea();
+    float colour = snowyColour(snowy);
+    detail *= smoothstep(0.05, 0.18, colour);
+
+    // Grass that the snowy image shows as plain snow stays covered whatever the reason it seems to have changed: a
+    // creeping shadow or a nudge of the camera. The area must normally be green, so that a green car on a road still
+    // shows.
+    float usual = green(texture(u_scene, v_uv).rgb);
+    for (int i = 0; i < 8; i++) {
+        float a = float(i) * 0.7854;
+        usual = max(usual, green(texture(u_scene, v_uv + vec2(cos(a), sin(a) * 1.78) * 0.008).rgb));
+    }
+    float lawn = smoothstep(0.05, 0.12, green(texture(u_live, v_uv).rgb)) * smoothstep(0.05, 0.12, usual)
+        * (1.0 - smoothstep(0.02, 0.10, colour)) * smoothstep(0.35, 0.50, dot(snowy, vec3(0.299, 0.587, 0.114)));
+    outColor = vec4(max(moving, detail) * (1.0 - lawn), lawn, 0.0, 1.0);
 }
 """
 
@@ -1416,7 +1434,8 @@ void main() {
     if (u_hasDepth == 1 && u_depthOcclusion == 1) {
         skyMask = (1.0 - smoothstep(0.02, 0.095, texture(u_sky, twinUv).r)) * smoothstep(0.22, 0.42, uv.y);
     }
-    float motion = texture(u_motion, uv).r * (1.0 - skyMask * 0.92);
+    vec2 mask = texture(u_motion, uv).rg;
+    float motion = mask.r * (1.0 - skyMask * 0.92);
 
     vec3 liveAvg = texture(u_liveAvg, uv).rgb;
     float drift = texture(u_noise, uv).r;
@@ -1469,6 +1488,7 @@ void main() {
             accum = smoothstep(thr - 0.19, thr + 0.19, u_groundSnow * 1.24 - 0.08);
             accum = mix(accum, smoothstep(0.0, 0.15, u_groundSnow), smoothstep(0.68, 0.85, u_groundSnow));
         }
+        accum = max(accum, mask.g * smoothstep(0.55, 0.75, u_groundSnow));
         accum *= (1.0 - motion);
         float skyNightKeep = skyMask * smoothstep(0.35, 0.75, u_nightBlend) * smoothstep(0.30, 0.12, luma(liveAvg)) * smoothstep(0.04, 0.18, luma(adapted) - luma(live));
         accum *= (1.0 - skyNightKeep * 0.94);
