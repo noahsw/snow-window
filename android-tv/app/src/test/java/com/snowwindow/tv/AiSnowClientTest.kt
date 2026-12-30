@@ -64,4 +64,17 @@ class AiSnowClientTest {
             assertFalse("Preset ${p.id} should preserve depthOcclusion", p.apply(sOff).depthOcclusion)
         }
     }
+
+    @Test
+    fun `picture switches default on, survive presets and round trip through JSON`() {
+        assertTrue(SnowState().sceneDetail && SnowState().naturalDrift)
+        val off = SnowState().applyJsonPatch(org.json.JSONObject("""{"sceneDetail":false,"naturalDrift":false}"""))
+        assertFalse(off.sceneDetail || off.naturalDrift)
+        for (p in SnowPresets.ALL) {
+            val s = p.apply(off)
+            assertFalse("Preset ${p.id} should keep the picture switches", s.sceneDetail || s.naturalDrift)
+        }
+        val loaded = SnowState().applyJsonPatch(off.toJson())
+        assertFalse(loaded.sceneDetail || loaded.naturalDrift)
+    }
 }
