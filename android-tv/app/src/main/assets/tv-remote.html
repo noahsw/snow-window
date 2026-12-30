@@ -175,7 +175,7 @@
       <label class="switch" for="eveningChk"><h2>Let the evening run itself</h2><input id="eveningChk" type="checkbox" /></label>
       <p class="lead" id="eveningText"></p>
       <button class="btn hidden" id="resumeBtn" type="button">Go back to the evening now</button>
-      <div class="switch" id="bedRow"><label for="bedInput">White yard by</label><input id="bedInput" type="time" step="300" /></div>
+      <div class="switch" id="bedRow"><label for="bedInput">Quiet by</label><input id="bedInput" type="time" step="300" /></div>
     </div>
 
     <div class="card">
@@ -208,7 +208,7 @@
           <div class="sl-row"><div class="sl-head"><label for="sMotion">Show moving things</label><span class="sl-val" id="vMotion"></span></div><input id="sMotion" type="range" min="0" max="1" step="0.01" /></div>
           <div class="sl-row"><div class="sl-head"><label for="sWindVol">Wind volume</label><span class="sl-val" id="vWindVol"></span></div><input id="sWindVol" type="range" min="0" max="1" step="0.01" /></div>
           <div class="sl-row"><div class="sl-head"><label for="sFireVol">Fireplace volume</label><span class="sl-val" id="vFireVol"></span></div><input id="sFireVol" type="range" min="0" max="1" step="0.01" /></div>
-          <button class="btn" id="keepLookBtn" type="button">Use this as the evening's full snow</button>
+          <button class="btn" id="keepLookBtn" type="button">Make this my everyday look</button>
           <p id="keepLookMsg" class="hidden" role="status"></p>
         </div></details>
 
@@ -501,13 +501,12 @@ function eveningWords() {
   if (!state.evening) return 'Off. The window keeps the scene you pick.';
   if (!e.running) return 'Holding the scene you picked. The evening takes over again at the next dusk.';
   return {
-    flurries: 'The first flurries are falling. Your yard will be white by ' + bed + '.',
-    building: 'Snow is building up. Your yard will be white by ' + bed + '.',
-    full: 'Your yard is white.',
-    easing: 'Your yard is white, and the snow is easing off.',
-    still: 'A still, white yard until morning.',
-    day: 'Your yard is white. The next evening starts around ' + start + '.',
-    clearing: 'The snow is clearing, ready for fresh flurries around ' + start + '.',
+    flurries: 'Light flurries are falling.',
+    building: 'The snow is picking up.',
+    full: 'Snow is falling steadily.',
+    easing: 'The snow is easing off. It will be quiet by ' + bed + '.',
+    still: 'Quiet until morning, with just a few flakes.',
+    day: 'Snowing through the day. Evening flurries start around ' + start + '.',
   }[e.phase] || '';
 }
 
@@ -705,7 +704,7 @@ $('keepLookBtn').onclick = () => {
   api('/api/state', { method: 'POST', body: { keepLookForEvening: true } }).then((s) => {
     applyServerState(s);
     show('keepLookMsg', true);
-    $('keepLookMsg').textContent = 'Saved. Each evening now builds up to this look.';
+    $('keepLookMsg').textContent = 'Saved. Your yard now keeps this look every day.';
   }).catch(() => {});
 };
 $('startInput').onchange = (e) => { if (e.target.value) sendPatch({ eveningStart: fromTime(e.target.value) }, true); };

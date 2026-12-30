@@ -151,7 +151,7 @@ class MainActivity : Activity() {
                     val next = state.applyJsonPatch(patch)
                     val finished = next.setupDone && !state.setupDone
                     applyState(
-                        if (finished) next.finishSetup(System.currentTimeMillis()) else next,
+                        if (finished) next.finishSetup() else next,
                         announce = !finished && patch.has("preset") && patch.optString("preset") != "custom",
                     )
                     return state
@@ -249,7 +249,7 @@ class MainActivity : Activity() {
             uiHandler.post {
                 applyState(
                     state.copy(engineMode = "twin", nightMode = "auto", autoCaptureTwins = keepKey, autoCaptureCount = 0)
-                        .finishSetup(System.currentTimeMillis()),
+                        .finishSetup(),
                     announce = false,
                 )
             }

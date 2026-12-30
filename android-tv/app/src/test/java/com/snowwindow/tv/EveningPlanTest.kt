@@ -19,27 +19,34 @@ class EveningPlanTest {
         Calendar.getInstance(zone).apply { clear(); set(year, month - 1, day, hour, minute) }.timeInMillis
 
     @Test
-    fun eveningBuildsFromBareYardToTheFullLookThenGoesStill() {
-        assertEquals("flurries", at(16, 55).phase)
-        assertEquals(0f, at(16, 55).look.groundSnow, 0.001f)
+    fun snowfallGoesFromFlurriesToSteadyToStill() {
+        assertEquals("flurries", at(17).phase)
         assertEquals("building", at(18).phase)
-        assertEquals("full", at(21).phase)
-        assertEquals(full, at(21).look)
+        assertEquals("full", at(20, 30).phase)
+        assertEquals(full, at(20, 30).look)
+        assertEquals("easing", at(22).phase)
         assertEquals("still", at(23).phase)
         assertEquals("still", at(3).phase)
-        assertEquals(full.groundSnow, at(23).look.groundSnow, 0.001f)
-        assertTrue(at(23).look.snowfall < full.snowfall)
         assertEquals(full, at(12).look)
-        assertEquals("clearing", at(16, 30).phase)
+        assertTrue(at(17).look.snowfall < at(18).look.snowfall)
+        assertTrue(at(23).look.snowfall < at(17).look.snowfall)
     }
 
     @Test
-    fun theGroundOnlyGetsWhiterDuringTheEvening() {
-        var last = -1f
-        for (m in winter.start until winter.bedtime) {
-            val g = EveningPlan.at(m.toFloat(), winter, full).look.groundSnow
-            assertTrue("minute $m", g >= last)
-            last = g
+    fun theYardIsFullyWhiteAtEveryHour() {
+        for (m in 0 until EveningPlan.MINUTES_PER_DAY) {
+            val now = EveningPlan.at(m.toFloat(), winter, full).look
+            // Nothing but the falling snow and the wind behind it may differ from the approved look
+            assertEquals("minute $m", full, now.copy(snowfall = full.snowfall, wind = full.wind))
+        }
+    }
+
+    @Test
+    fun aLookWithLittleSnowfallNeverGetsMore() {
+        val calm = full.copy(snowfall = 0.1f, wind = -0.5f)
+        for (m in 0 until EveningPlan.MINUTES_PER_DAY) {
+            val now = EveningPlan.at(m.toFloat(), winter, calm).look
+            assertTrue(now.snowfall <= 0.1f && now.wind <= 0f)
         }
     }
 
@@ -71,7 +78,7 @@ class EveningPlanTest {
         assertTrue("expected about $expected, got $actual", abs(expected - actual) <= within)
 
     @Test
-    fun anEarlyBedtimeStillLeavesTimeForSnowToBuild() {
+    fun anEarlyBedtimeStillLeavesTimeForTheEvening() {
         val cal = EveningPlan.calendar(millis(la, 2026, 6, 30, 12), la)
         assertEquals(EveningPlan.Times(18 * 60 + 30, 20 * 60 + 30), EveningPlan.times(cal, EveningPlan.DEFAULT_DUSK, 20 * 60 + 30))
         assertEquals(EveningPlan.Times(17 * 60, 30), EveningPlan.times(cal, 17 * 60, 30))
@@ -82,23 +89,23 @@ class EveningPlanTest {
         val base = SnowState(setupDone = true)
         val evening = millis(la, 2026, 12, 30, 19)
         assertTrue(base.eveningRunning(evening))
-        assertTrue(base.effective(evening, la).groundSnow > 0.3f)
+        assertEquals(full.groundSnow, base.effective(evening, la).groundSnow, 0.001f)
 
         val picked = SnowPresets.byId("storm")!!.apply(base).pickedByHand(evening, la)
         assertEquals(0.96f, picked.effective(evening, la).groundSnow, 0.001f)
         assertFalse(picked.eveningRunning(millis(la, 2026, 12, 31, 12)))
         assertTrue(picked.eveningRunning(millis(la, 2026, 12, 31, 17)))
-        // The evening still builds up to its own look, not to the scene picked last night
-        assertEquals(full, picked.effective(millis(la, 2026, 12, 31, 21), la).look)
+        // The evening still uses its own look, not to the scene picked last night
+        assertEquals(full, picked.effective(millis(la, 2026, 12, 31, 20, 30), la).look)
     }
 
     @Test
-    fun setupEndsOnTheFullLookWhateverTheHour() {
+    fun setupEndsWithAWhiteYardAndTheEveningRunning() {
         val dusk = millis(la, 2026, 12, 30, 17)
         assertFalse(SnowState().eveningRunning(dusk))
-        val done = SnowState(preset = "buildup", groundSnow = 0.02f, autoBuildup = true).finishSetup(dusk, la)
-        assertTrue(done.setupDone)
-        assertEquals(full, done.effective(dusk, la).look)
+        val done = SnowState(preset = "buildup", groundSnow = 0.02f, autoBuildup = true).finishSetup()
+        assertTrue(done.eveningRunning(dusk))
+        assertEquals(full.groundSnow, done.effective(dusk, la).effectiveGroundSnow(dusk), 0.001f)
         assertEquals("cozy", done.preset)
     }
 
