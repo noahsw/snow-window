@@ -66,7 +66,7 @@ const DEFAULT_STATE = {
 };
 
 const VALID_SOURCES = new Set(['demo', 'tapo', 'webcam', 'upload']);
-const VALID_ENGINES = new Set(['twin', 'shader']);
+const VALID_ENGINES = new Set(['twin']);
 const VALID_PRESETS = new Set(['flurries', 'cozy', 'storm', 'buildup', 'morning', 'custom']);
 const VALID_NIGHT_MODES = new Set(['auto', 'day', 'night']);
 

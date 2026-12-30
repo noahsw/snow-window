@@ -52,7 +52,7 @@ class TvWebServer(
         val luma = callbacks.getAmbientLuma()
         val st = callbacks.getState()
         val renderStatus = callbacks.getRenderStatus()
-        val activeEngine = if (st.engineMode == "shader") "shader" else if (renderStatus.optBoolean("rendererHasTwin", false)) "twin" else "shader"
+        val activeEngine = if (renderStatus.optBoolean("rendererHasTwin", false)) "twin" else "live"
         return JSONObject()
             .put("hasDayTwin", dayFile.exists())
             .put("hasNightTwin", nightFile.exists())

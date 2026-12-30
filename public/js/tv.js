@@ -226,14 +226,7 @@ async function toggleFullscreen() {
 }
 
 async function boot() {
-  engine = new SnowWindowEngine($('tvCanvas'), {
-    onAlignmentChange: (res) => {
-      if (res.consecutiveNudged >= 4 && state.autoNudgeFallback && state.engineMode === 'twin') {
-        state = { ...state, engineMode: 'shader' };
-        engine.setState(state);
-      }
-    },
-  });
+  engine = new SnowWindowEngine($('tvCanvas'));
   audio = new WinterAudioEngine();
 
   await engine.loadDemoAssets('/assets/demo-clear.jpg', '/assets/demo-snow.jpg', '/assets/demo-snow-night.jpg');

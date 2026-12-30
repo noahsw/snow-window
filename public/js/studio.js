@@ -179,8 +179,7 @@ function updateStatusBadge() {
     webcam: 'Webcam',
     upload: 'Local File',
   };
-  const engLabel = state.engineMode === 'twin' ? 'AI Twin' : 'Shader';
-  text.textContent = `${srcMap[state.source] || state.source} · ${engLabel} · ${currentFps || '--'} fps`;
+  text.textContent = `${srcMap[state.source] || state.source} · AI Twin · ${currentFps || '--'} fps`;
 
   dot.classList.remove('is-warn', 'is-err');
   if (state.source === 'tapo') {
@@ -207,22 +206,10 @@ function renderUiFromState() {
   handle.style.left = `${(state.splitPos * 100).toFixed(2)}%`;
   handle.setAttribute('aria-valuenow', String(Math.round(state.splitPos * 100)));
 
-  // Engine toggle
-  const isTwin = state.engineMode === 'twin';
-  $('engTwinBtn').classList.toggle('is-active', isTwin);
-  $('engShaderBtn').classList.toggle('is-active', !isTwin);
-  $('rowLightingAdapt').classList.toggle('hidden', !isTwin);
-  $('rowHorizon').classList.toggle('hidden', isTwin);
-  $('engineHint').textContent = isTwin
-    ? 'Blends camera-locked Day & Night winter twins with live lighting tracking, alignment recovery, and motion pass-through.'
-    : 'Multi-scale GPU surface shader — detects sky, flat horizontal railings, roofs, and lawn with zero API key needed.';
-
   const nm = state.nightMode || 'auto';
   document.querySelectorAll('#nightModeSeg .seg-btn').forEach((btn) => {
     btn.classList.toggle('is-active', btn.dataset.night === nm);
   });
-  const swNudge = $('swNudgeFallback');
-  if (swNudge) swNudge.checked = Boolean(state.autoNudgeFallback);
   const swDepth = $('swDepthOcclusion');
   if (swDepth) swDepth.checked = state.depthOcclusion !== false;
 
@@ -240,7 +227,6 @@ function renderUiFromState() {
   bindVal('slFrost', 'valFrost', state.frost);
   bindVal('slMotion', 'valMotion', state.motionCutout);
   bindVal('slLighting', 'valLighting', state.lightingAdapt);
-  bindVal('slHorizon', 'valHorizon', state.horizon);
   bindVal('slWindVol', 'valWindVol', state.windVolume);
   bindVal('slFireVol', 'valFireVol', state.fireplaceVolume);
 
@@ -809,10 +795,6 @@ function wireEvents() {
   $('maskWipeBtn').addEventListener('click', wipeMask);
   $('clearMaskBtn').addEventListener('click', wipeMask);
 
-  // Engine toggle
-  $('engTwinBtn').addEventListener('click', () => sendPatch({ engineMode: 'twin' }, { immediate: true }));
-  $('engShaderBtn').addEventListener('click', () => sendPatch({ engineMode: 'shader' }, { immediate: true }));
-
   // Atmosphere sliders
   const bindSlider = (id, key, opts = {}) => {
     $(id).addEventListener('input', (e) => {
@@ -834,7 +816,6 @@ function wireEvents() {
   bindSlider('slFrost', 'frost', { markCustom: true });
   bindSlider('slMotion', 'motionCutout');
   bindSlider('slLighting', 'lightingAdapt');
-  bindSlider('slHorizon', 'horizon');
   bindSlider('slWindVol', 'windVolume');
   bindSlider('slFireVol', 'fireplaceVolume');
 
@@ -856,16 +837,13 @@ function wireEvents() {
     });
   });
 
-  // Day/Auto/Night lighting mode & camera bump auto-fallback
+  // Day/Auto/Night lighting mode & 3D depth occlusion
   document.querySelectorAll('#nightModeSeg .seg-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const mode = btn.dataset.night || 'auto';
       sendPatch({ nightMode: mode }, { immediate: true });
       showToast(mode === 'auto' ? 'Auto Day/Night lighting active' : `${mode === 'night' ? 'Night' : 'Day'} Snow Twin active`);
     });
-  });
-  $('swNudgeFallback').addEventListener('change', (e) => {
-    sendPatch({ autoNudgeFallback: e.target.checked }, { immediate: true });
   });
   $('swDepthOcclusion').addEventListener('change', (e) => {
     sendPatch({ depthOcclusion: e.target.checked }, { immediate: true });
@@ -1305,12 +1283,6 @@ async function boot() {
       },
       onError: () => {
         $('glError').classList.add('is-visible');
-      },
-      onAlignmentChange: (res) => {
-        if (res.consecutiveNudged >= 4 && state.autoNudgeFallback && state.engineMode === 'twin') {
-          sendPatch({ engineMode: 'shader' }, { immediate: true });
-          showToast('Camera moved — switched to Shader mode. Regenerate Snow Twin when ready.');
-        }
       },
     });
   } catch {

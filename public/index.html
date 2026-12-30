@@ -103,26 +103,11 @@
       <!-- Tab 1: Atmosphere -->
       <section class="tab-pane is-active" data-pane="atmosphere">
         <div class="section">
-          <div class="section-label">Ground Snow Engine</div>
-          <div class="segmented">
-            <button class="seg-btn is-active" id="engTwinBtn" type="button">AI Snow Twin</button>
-            <button class="seg-btn" id="engShaderBtn" type="button">Real-Time Shader</button>
-          </div>
-          <p class="helper-text" id="engineHint">
-            Blends a camera-locked winter twin of your yard with live lighting tracking and real-time motion pass-through.
-          </p>
-          <div class="section-label" style="margin-top:4px;">Lighting / Day–Night Twin</div>
+          <div class="section-label">Lighting / Day–Night Twin</div>
           <div class="segmented cols-3" id="nightModeSeg">
             <button class="seg-btn is-active" data-night="auto" type="button">Auto</button>
             <button class="seg-btn" data-night="day" type="button">Day</button>
             <button class="seg-btn" data-night="night" type="button">Night</button>
-          </div>
-          <div class="switch-row" style="margin-top:2px;">
-            <span class="helper-text" style="color:var(--ink);">Auto-fallback to Shader if camera is bumped</span>
-            <label class="switch">
-              <input id="swNudgeFallback" type="checkbox" />
-              <span class="switch-track"></span>
-            </label>
           </div>
           <div class="switch-row" style="margin-top:2px;">
             <span class="helper-text" style="color:var(--ink);">3D depth occlusion for falling snow</span>
@@ -193,10 +178,6 @@
           <div class="control-row" id="rowLightingAdapt">
             <div class="control-head"><span>Lighting Match</span><span class="control-val" id="valLighting">45%</span></div>
             <input id="slLighting" type="range" min="0" max="1" step="0.01" value="0.45" />
-          </div>
-          <div class="control-row" id="rowHorizon">
-            <div class="control-head"><span>Sky Horizon Line</span><span class="control-val" id="valHorizon">34%</span></div>
-            <input id="slHorizon" type="range" min="0.05" max="0.85" step="0.01" value="0.34" />
           </div>
           <div class="btn-row">
             <button class="btn" id="drawerMaskBtn" type="button">Paint Snow Mask</button>

@@ -534,11 +534,6 @@ class MainActivity : Activity() {
         addBtn("Gust", accent = true) { renderer.triggerGust(0.95f, if (state.wind >= 0f) 1f else -1f) }
         addBtn("Day/Night") { cycleNightMode() }
         addBtn("Split") { applyState(state.copy(splitCompare = !state.splitCompare), announce = false) }
-        addBtn("Twin/Shd") {
-            val nextEngine = if (state.engineMode == "shader") "twin" else "shader"
-            applyState(state.copy(engineMode = nextEngine), announce = false)
-            showToast(if (nextEngine == "twin") "AI Snow Twin mode" else "Shader mode")
-        }
         addBtn("Audio") { applyState(state.copy(audioEnabled = !state.audioEnabled), announce = false); showToast(if (state.audioEnabled) "Audio on" else "Audio muted") }
         addBtn("QR") { toggleQr() }
         addBtn("New PIN") { rotatePin() }

@@ -41,7 +41,7 @@ data class SnowState(
             if (patch.has(name) && !patch.isNull(name)) patch.optDouble(name, fallback.toDouble()).toFloat().coerceIn(0f, 1f) else fallback
 
         val newSource = patch.optString("source", source).let { if (it == "tapo" || it == "demo") it else source }
-        val newEngine = patch.optString("engineMode", engineMode).let { if (it == "twin" || it == "shader") it else engineMode }
+        val newEngine = "twin"
         val newNight = patch.optString("nightMode", nightMode).let { if (it in setOf("auto", "day", "night")) it else nightMode }
         val newPreset = patch.optString("preset", preset).let {
             if (it in setOf("flurries", "cozy", "storm", "buildup", "morning", "custom")) it else preset
@@ -126,12 +126,12 @@ data class SnowState(
         fun migrateLegacyState(
             loaded: SnowState,
             schemaVersion: Int,
-            hasCustomTwin: Boolean,
+            @Suppress("UNUSED_PARAMETER") hasCustomTwin: Boolean,
         ): SnowState {
             if (schemaVersion >= CURRENT_SCHEMA_VERSION) return loaded
             return loaded.copy(
                 autoNudgeFallback = false,
-                engineMode = if (hasCustomTwin) "twin" else loaded.engineMode,
+                engineMode = "twin",
                 lightingAdapt = if (kotlin.math.abs(loaded.lightingAdapt - 0.75f) < 0.01f) 0.45f else loaded.lightingAdapt,
             )
         }

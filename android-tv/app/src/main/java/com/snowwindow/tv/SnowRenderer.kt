@@ -105,6 +105,8 @@ class SnowRenderer(
     private var targetOffY = 0f
     private var lastAlignNs = 0L
     private var consecutiveNudged = 0
+    private var tapoFirstFrameSeen = false
+    private var lastBgUpdateNs = 0L
 
     private var startNs = System.nanoTime()
     private var lastNs = System.nanoTime()
@@ -134,6 +136,8 @@ class SnowRenderer(
         state = newState
         if (srcChanged) {
             bgNeedsReset.set(true)
+            tapoFirstFrameSeen = false
+            lastBgUpdateNs = 0L
             reloadTwinPending.set(true)
             targetOffX = 0f
             targetOffY = 0f
@@ -217,6 +221,8 @@ class SnowRenderer(
         lastNs = startNs
         lastAlignNs = startNs
         smoothGround = state.effectiveGroundSnow()
+        tapoFirstFrameSeen = false
+        lastBgUpdateNs = 0L
         bgNeedsReset.set(true)
     }
 
@@ -264,6 +270,10 @@ class SnowRenderer(
             try {
                 surfaceTexture?.updateTexImage()
                 surfaceTexture?.getTransformMatrix(stMatrix)
+                if (st.source == "tapo" && !tapoFirstFrameSeen) {
+                    tapoFirstFrameSeen = true
+                    bgNeedsReset.set(true)
+                }
             } catch (_: Exception) {}
         }
 
@@ -295,17 +305,22 @@ class SnowRenderer(
             latch.countDown()
         }
 
-        // Pass 2: Temporal background ping-pong FBO update
-        val nextBg = 1 - bgIdx
-        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, bgFbo[nextBg])
-        GLES30.glViewport(0, 0, bgW, bgH)
-        GLES30.glUseProgram(bgProg)
-        bindTex(0, bgTex[bgIdx], bgProg, "u_prevBg")
-        bindTex(1, sourceTex, bgProg, "u_video")
-        val resetNow = bgNeedsReset.getAndSet(false)
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(bgProg, "u_alpha"), if (resetNow) 1.0f else 0.006f)
-        GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
-        bgIdx = nextBg
+        // Pass 2: Temporal background ping-pong FBO update (4 Hz cadence so GL_RGBA8 never stalls)
+        val hasRealSource = st.source != "tapo" || tapoFirstFrameSeen
+        val resetPending = bgNeedsReset.get()
+        if (hasRealSource && (resetPending || nowNs - lastBgUpdateNs >= 250_000_000L)) {
+            val resetNow = bgNeedsReset.getAndSet(false)
+            val nextBg = 1 - bgIdx
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, bgFbo[nextBg])
+            GLES30.glViewport(0, 0, bgW, bgH)
+            GLES30.glUseProgram(bgProg)
+            bindTex(0, bgTex[bgIdx], bgProg, "u_prevBg")
+            bindTex(1, sourceTex, bgProg, "u_video")
+            GLES30.glUniform1f(GLES30.glGetUniformLocation(bgProg, "u_alpha"), if (resetNow) 1.0f else 0.08f)
+            GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
+            bgIdx = nextBg
+            lastBgUpdateNs = nowNs
+        }
 
         // Periodic ambient luminance & Sobel NCC camera alignment check (~every 4 seconds)
         if (nowNs - lastAlignNs > 4_000_000_000L) {
@@ -342,7 +357,6 @@ class SnowRenderer(
         bindTex(5, depthMapTex, compProg, "u_depthMap")
         bindTex(6, baseSnapNightTex, compProg, "u_baseSnapNight")
 
-        GLES30.glUniform1i(GLES30.glGetUniformLocation(compProg, "u_engineMode"), if (st.engineMode == "shader") 1 else 0)
         GLES30.glUniform1i(GLES30.glGetUniformLocation(compProg, "u_hasTwin"), if (hasTwin) 1 else 0)
         GLES30.glUniform1i(GLES30.glGetUniformLocation(compProg, "u_hasNightTwin"), if (hasNightTwin) 1 else 0)
         GLES30.glUniform1i(GLES30.glGetUniformLocation(compProg, "u_hasBaseNight"), if (hasBaseNight) 1 else 0)
@@ -416,7 +430,7 @@ class SnowRenderer(
             latestAmbientLuma = ambientEstimate
 
             val edges = baseEdges
-            if (st.source == "tapo" && st.engineMode == "twin" && edges != null && ambientEstimate >= 0.20f) {
+            if (st.source == "tapo" && hasTwin && edges != null && ambientEstimate >= 0.20f) {
                 val liveEdges = AlignmentTracker.computeEdgeMap(alignBytes, alignW, alignH)
                 val res = AlignmentTracker.estimateShiftAndScore(liveEdges, edges, alignW, alignH, 3)
                 if (res.status == "nudged") {
@@ -749,9 +763,13 @@ void main() {
     vec3 prev = texture(u_prevBg, v_uv).rgb;
     vec3 curr = texture(u_video, v_uv).rgb;
     float diff = length(curr - prev);
-    float moving = smoothstep(0.06, 0.18, diff);
-    float a = (u_alpha >= 0.99) ? 1.0 : mix(u_alpha, u_alpha * 0.03, moving);
-    outColor = vec4(mix(prev, curr, a), 1.0);
+    float moving = smoothstep(0.08, 0.22, diff);
+    float a = (u_alpha >= 0.99) ? 1.0 : mix(u_alpha, u_alpha * 0.18, moving);
+    vec3 delta = curr - prev;
+    vec3 stepVec = delta * a;
+    float minStep = (u_alpha >= 0.99) ? 0.0 : mix(1.0 / 255.0, 0.0, moving);
+    vec3 nudged = sign(delta) * max(abs(stepVec), min(abs(delta), vec3(minStep)));
+    outColor = vec4(clamp(prev + nudged, 0.0, 1.0), 1.0);
 }
 """
 
@@ -768,7 +786,6 @@ uniform sampler2D u_baseSnap;
 uniform sampler2D u_baseSnapNight;
 uniform sampler2D u_depthMap;
 
-uniform int u_engineMode;
 uniform int u_hasTwin;
 uniform int u_hasNightTwin;
 uniform int u_hasBaseNight;
@@ -841,36 +858,7 @@ void main() {
         return;
     }
 
-    // 9-tap coherent trimmed-mean + headlight/taillight spike cutout (solid cars, ignores swaying branches)
-    float motion = 0.0;
-    if (u_motionCutout > 0.01) {
-        vec2 ms = u_texelSize * 2.2;
-        float sumD = 0.0;
-        float maxD = 0.0;
-        float hits = 0.0;
-        for (int oy = -1; oy <= 1; oy++) {
-            for (int ox = -1; ox <= 1; ox++) {
-                vec2 suv = clamp(uv + vec2(float(ox) * ms.x, float(oy) * ms.y), 0.0, 1.0);
-                float d = length(texture(u_video, suv).rgb - texture(u_bg, suv).rgb);
-                sumD += d;
-                maxD = max(maxD, d);
-                hits += step(0.055, d);
-            }
-        }
-        float trimmed = (sumD - maxD) / 8.0;
-        float coherence = smoothstep(2.0, 5.5, hits);
-        float lo = mix(0.14, 0.042, u_motionCutout);
-        float hi = mix(0.28, 0.115, u_motionCutout);
-        float enable = smoothstep(0.0, 0.15, u_motionCutout);
-        motion = smoothstep(lo, hi, trimmed) * coherence * enable;
-        vec3 bgCenter = texture(u_bg, uv).rgb;
-        float centerDiff = length(live - bgCenter);
-        float lumaJump = max(0.0, luma(live) - luma(bgCenter));
-        float lightSpike = smoothstep(0.18, 0.34, max(centerDiff, lumaJump * 1.4)) * enable;
-        motion = max(motion, lightSpike);
-    }
-
-    // 5-tap dilated depth sky mask so open sky keeps the real live sky while tree tips & gables keep snow
+    // 5-tap dilated depth sky mask (gates cloud drift from punching holes in the sky & keeps dark night sky)
     float skyMask = 0.0;
     if (u_hasDepth == 1 && u_depthOcclusion == 1) {
         vec2 ds = u_texelSize * 3.0;
@@ -883,11 +871,41 @@ void main() {
         skyMask = (1.0 - smoothstep(0.02, 0.095, maxDepth)) * smoothstep(0.22, 0.42, uv.y);
     }
 
+    // 9-tap coherent trimmed-mean + headlight/taillight spike cutout (solid cars, ignores swaying branches & sky clouds)
+    float motion = 0.0;
+    if (u_motionCutout > 0.01) {
+        vec2 ms = u_texelSize * 2.2;
+        float sumD = 0.0;
+        float maxD = 0.0;
+        float hits = 0.0;
+        for (int oy = -1; oy <= 1; oy++) {
+            for (int ox = -1; ox <= 1; ox++) {
+                vec2 suv = clamp(uv + vec2(float(ox) * ms.x, float(oy) * ms.y), 0.0, 1.0);
+                float d = length(texture(u_video, suv).rgb - texture(u_bg, suv).rgb);
+                sumD += d;
+                maxD = max(maxD, d);
+                hits += step(0.075, d);
+            }
+        }
+        float trimmed = (sumD - maxD) / 8.0;
+        float coherence = smoothstep(2.0, 5.5, hits);
+        float lo = mix(0.16, 0.068, u_motionCutout);
+        float hi = mix(0.30, 0.145, u_motionCutout);
+        float enable = smoothstep(0.0, 0.15, u_motionCutout);
+        motion = smoothstep(lo, hi, trimmed) * coherence * enable;
+        vec3 bgCenter = texture(u_bg, uv).rgb;
+        float centerDiff = length(live - bgCenter);
+        float lumaJump = max(0.0, luma(live) - luma(bgCenter));
+        float lightSpike = smoothstep(0.22, 0.38, max(centerDiff, lumaJump * 1.4)) * enable;
+        motion = max(motion, lightSpike);
+        motion *= (1.0 - skyMask * 0.92);
+    }
+
     vec3 liveAvg = blur5(u_video, uv, vec2(0.045));
     float drift = fbm(uv * vec2(7.5, 6.0) + vec2(2.1, 4.3));
     vec3 scene = live;
 
-    if (u_engineMode == 0 && u_hasTwin == 1) {
+    if (u_hasTwin == 1) {
         vec3 baseDayAvg = blur5(u_baseSnap, twinUv, vec2(0.045));
         vec3 baseNightAvg = u_hasBaseNight == 1 ? blur5(u_baseSnapNight, twinUv, vec2(0.045)) : baseDayAvg;
         vec3 baseAvg = mix(baseDayAvg, baseNightAvg, u_nightBlend);
@@ -931,45 +949,13 @@ void main() {
         vec3 gradedBase = mix(live, live * vec3(0.32, 0.38, 0.54), u_nightBlend * 0.65 * brightDay * (1.0 - liveOverride));
         scene = mix(gradedBase, adapted, accum);
         scene = mix(scene, vec3(luma(scene)) * vec3(0.92, 0.97, 1.05), 0.14 * u_groundSnow * (1.0 - accum) * (1.0 - liveOverride));
-    } else {
-        float lum = luma(live);
-        float maxC = max(live.r, max(live.g, live.b));
-        float minC = min(live.r, min(live.g, live.b));
-        float sat = maxC > 0.001 ? (maxC - minC) / maxC : 0.0;
-        float hy = 1.0 - u_horizon;
-        float below = 1.0 - smoothstep(hy - 0.16, hy + 0.09, uv.y);
-        float sky = smoothstep(0.56, 0.78, lum) * (1.0 - smoothstep(0.18, 0.42, sat)) * smoothstep(hy - 0.18, hy + 0.04, uv.y);
-
-        vec2 dx1 = vec2(u_texelSize.x * 2.0, 0.0);
-        vec2 dy1 = vec2(0.0, u_texelSize.y * 2.0);
-        vec2 dx2 = vec2(u_texelSize.x * 6.0, 0.0);
-        vec2 dy2 = vec2(0.0, u_texelSize.y * 6.0);
-        float gY = abs(luma(texture(u_video, clamp(uv + dy1, 0.0, 1.0)).rgb) - luma(texture(u_video, clamp(uv - dy1, 0.0, 1.0)).rgb)) * 0.6
-                 + abs(luma(texture(u_video, clamp(uv + dy2, 0.0, 1.0)).rgb) - luma(texture(u_video, clamp(uv - dy2, 0.0, 1.0)).rgb)) * 0.4;
-        float gX = abs(luma(texture(u_video, clamp(uv + dx1, 0.0, 1.0)).rgb) - luma(texture(u_video, clamp(uv - dx1, 0.0, 1.0)).rgb)) * 0.6
-                 + abs(luma(texture(u_video, clamp(uv + dx2, 0.0, 1.0)).rgb) - luma(texture(u_video, clamp(uv - dx2, 0.0, 1.0)).rgb)) * 0.4;
-        float ledge = smoothstep(0.032, 0.15, gY - gX * 0.78) * smoothstep(0.20, 0.72, lum + 0.15);
-        float green = smoothstep(-0.02, 0.09, live.g - live.r * 0.92) * smoothstep(-0.03, 0.09, live.g - live.b * 0.95);
-        float ground = smoothstep(hy + 0.04, 0.14, uv.y);
-        float affinity = (ground * (0.58 + green * 0.65) + ledge * 0.96) * below * clamp(1.0 - sky * 0.95, 0.0, 1.0);
-        float mask = smoothstep(0.58 - u_groundSnow * 0.66 - (drift - 0.5) * 0.30, 0.86 - u_groundSnow * 0.58, affinity * (0.55 + u_groundSnow * 0.65));
-        mask = max(mask, smoothstep(0.18, 0.95, u_groundSnow) * green * below * (0.45 + drift * 0.55));
-        mask *= (1.0 - motion);
-        mask *= (1.0 - skyMask * 0.96);
-
-        vec3 snowShad = mix(vec3(0.57, 0.67, 0.82), vec3(0.11, 0.15, 0.24), u_nightBlend);
-        vec3 snowLit = mix(vec3(0.95, 0.97, 1.0), vec3(0.42, 0.50, 0.64), u_nightBlend);
-        vec3 snowCol = mix(snowShad, snowLit, smoothstep(0.08, 0.72, lum * 1.15));
-        vec3 graded = mix(live, vec3(lum) * mix(vec3(0.91, 0.96, 1.05), vec3(0.36, 0.44, 0.64), u_nightBlend), 0.28 * u_groundSnow + 0.08 + u_nightBlend * 0.35);
-        scene = mix(graded, snowCol, clamp(mask, 0.0, 0.94));
-        scene = mix(scene, live, motion);
     }
 
     if (u_haze > 0.005) {
         float hy = 1.0 - u_horizon;
         float band = exp(-pow((uv.y - hy) * 3.2, 2.0));
         float localNight = max(u_nightBlend, smoothstep(0.38, 0.14, luma(liveAvg)));
-        float hazeScale = (u_engineMode == 0 && u_hasTwin == 1) ? 0.24 : 0.56;
+        float hazeScale = (u_hasTwin == 1) ? 0.24 : 0.36;
         float amt = clamp((band * 0.78 + smoothstep(0.10, 0.95, uv.y) * 0.05) * u_haze * hazeScale * (1.0 - skyMask * 0.55) * (1.0 - motion * 0.80), 0.0, 0.34);
         vec3 dayMist = vec3(0.74, 0.80, 0.88) * mix(0.72, 1.0, smoothstep(0.20, 0.65, luma(liveAvg)));
         vec3 nightMist = vec3(0.08, 0.11, 0.18);

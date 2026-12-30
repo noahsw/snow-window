@@ -118,6 +118,7 @@
       <div class="sl-row"><div class="sl-head"><span>Window Frost</span><span class="sl-val" id="vFrost">28%</span></div><input id="sFrost" type="range" min="0" max="1" step="0.01" value="0.28" /></div>
       <div class="sl-row"><div class="sl-head"><span>Winter Haze</span><span class="sl-val" id="vHaze">34%</span></div><input id="sHaze" type="range" min="0" max="1" step="0.01" value="0.34" /></div>
       <div class="sl-row"><div class="sl-head"><span>Lighting Match</span><span class="sl-val" id="vLight">45%</span></div><input id="sLight" type="range" min="0" max="1" step="0.01" value="0.45" /></div>
+      <div class="sl-row"><div class="sl-head"><span>Motion Cutout</span><span class="sl-val" id="vMotion">65%</span></div><input id="sMotion" type="range" min="0" max="1" step="0.01" value="0.65" /></div>
     </div>
 
     <div class="card">
@@ -126,10 +127,6 @@
         <button class="btn" data-night="auto" type="button">Auto</button>
         <button class="btn" data-night="day" type="button">Day</button>
         <button class="btn" data-night="night" type="button">Night</button>
-      </div>
-      <div class="row">
-        <button class="btn" data-engine="twin" type="button">AI Snow Twin</button>
-        <button class="btn" data-engine="shader" type="button">Shader Mode</button>
       </div>
       <div class="row">
         <button class="btn" id="buildupBtn" type="button">Buildup Off</button>
@@ -198,10 +195,6 @@
         </div>
       </div>
       <div class="callout" id="twinSlotSummary">Day: Not generated · Night: Not generated</div>
-      <div class="callout warn hidden" id="shaderModeWarn">
-        <div>Your TV is in Shader Mode (not showing your AI Snow Twins).</div>
-        <button class="btn primary" id="switchToTwinBtn" type="button" style="margin-top:8px;width:100%;">Switch TV to AI Snow Twin</button>
-      </div>
       <button class="btn" id="twinCompareBtn" type="button">Compare Before / After on TV</button>
     </div>
 
@@ -418,15 +411,9 @@ function renderTwinStatus(ts, forceReloadImg = false) {
   });
   const hasSlot = slot === 'night' ? !!twinStatus.hasNightTwin : !!twinStatus.hasDayTwin;
   const label = slot === 'night' ? 'Night' : 'Day';
-  const isShader = state.engineMode === 'shader';
   const badge = $('twinPreviewBadge');
-  if (isShader) {
-    badge.className = 'pill';
-    badge.textContent = 'Paused (Shader Mode)';
-  } else {
-    badge.className = 'pill' + (hasSlot ? ' ok' : '');
-    badge.textContent = hasSlot ? 'Active on TV' : 'Not generated yet';
-  }
+  badge.className = 'pill' + (hasSlot ? ' ok' : '');
+  badge.textContent = hasSlot ? 'Active on TV' : 'Not generated yet';
   const img = $('twinPreviewImg');
   const empty = $('twinPreviewEmpty');
   if (hasSlot) {
@@ -447,20 +434,16 @@ function renderTwinStatus(ts, forceReloadImg = false) {
   }
   const dayReady = !!twinStatus.hasDayTwin;
   const nightReady = !!twinStatus.hasNightTwin;
-  const warnBox = $('shaderModeWarn');
-  if (warnBox) warnBox.classList.toggle('hidden', !isShader);
-  if (isShader) {
-    $('twinSlotSummary').className = 'callout warn';
-    $('twinSlotSummary').textContent =
-      'TV is in Shader Mode · Day: ' + (dayReady ? 'Saved' : 'None') +
-      ' · Night: ' + (nightReady ? 'Saved' : 'None');
+  if (!dayReady && !nightReady) {
+    $('twinSlotSummary').className = 'callout';
+    $('twinSlotSummary').textContent = 'Live camera + falling snow · Generate a Snow Twin below';
   } else {
     const modeTag = (state.nightMode || 'auto') === 'auto' ? 'Auto' : 'Manual';
     const nb = (typeof twinStatus.nightBlend === 'number')
       ? twinStatus.nightBlend
       : (twinStatus.detectedSlot === 'night' ? 1 : 0);
     const showing = (nb >= 0.7) ? 'Night Twin' : (nb <= 0.3) ? 'Day Twin' : 'Day/Night Blend';
-    $('twinSlotSummary').className = 'callout' + ((dayReady || nightReady) ? ' ok' : '');
+    $('twinSlotSummary').className = 'callout ok';
     $('twinSlotSummary').textContent =
       'Day: ' + (dayReady ? 'Ready' : 'Not generated') +
       ' · Night: ' + (nightReady ? 'Ready' : 'Not generated') +
@@ -482,6 +465,7 @@ function renderState() {
   set('sFrost', 'vFrost', state.frost);
   set('sHaze', 'vHaze', state.haze);
   set('sLight', 'vLight', state.lightingAdapt);
+  set('sMotion', 'vMotion', state.motionCutout);
   set('sWindVol', 'vWindVol', state.windVolume);
   set('sFireVol', 'vFireVol', state.fireplaceVolume);
   $('buildupBtn').classList.toggle('active', !!state.autoBuildup);
@@ -491,8 +475,6 @@ function renderState() {
   $('twinCompareBtn').textContent = state.splitCompare ? 'Hide Before / After on TV' : 'Compare Before / After on TV';
   $('audioBtn').classList.toggle('active', !!state.audioEnabled);
   $('audioBtn').textContent = state.audioEnabled ? 'Sound On' : 'Sound Off';
-  const curEngine = state.engineMode === 'shader' ? 'shader' : 'twin';
-  document.querySelectorAll('[data-engine]').forEach((b) => b.classList.toggle('active', b.dataset.engine === curEngine));
   const nm = state.nightMode || 'auto';
   document.querySelectorAll('[data-night]').forEach((b) => b.classList.toggle('active', b.dataset.night === nm));
   if ($('autoCaptureChk') && document.activeElement !== $('autoCaptureChk')) {
@@ -618,7 +600,7 @@ $('savePinBtn').onclick = () => {
 };
 
 $('gustBtn').onclick = () => api('/api/gust', { method: 'POST', headers: headers(), body: '{}' }).catch(() => {});
-[['sGround','groundSnow',true],['sFall','snowfall',true],['sWind','wind',true],['sFrost','frost',true],['sHaze','haze',true],['sLight','lightingAdapt',false],['sWindVol','windVolume',false],['sFireVol','fireplaceVolume',false]].forEach(([id,key,custom]) => {
+[['sGround','groundSnow',true],['sFall','snowfall',true],['sWind','wind',true],['sFrost','frost',true],['sHaze','haze',true],['sLight','lightingAdapt',false],['sMotion','motionCutout',false],['sWindVol','windVolume',false],['sFireVol','fireplaceVolume',false]].forEach(([id,key,custom]) => {
   $(id).oninput = (e) => {
     const patch = { [key]: Number(e.target.value) };
     if (custom) patch.preset = 'custom';
@@ -633,10 +615,6 @@ $('buildupBtn').onclick = () => sendPatch({ autoBuildup: !state.autoBuildup, pre
 $('splitBtn').onclick = () => sendPatch({ splitCompare: !state.splitCompare }, true);
 $('twinCompareBtn').onclick = () => sendPatch({ splitCompare: !state.splitCompare }, true);
 $('audioBtn').onclick = () => sendPatch({ audioEnabled: !state.audioEnabled }, true);
-document.querySelectorAll('[data-engine]').forEach((b) => {
-  b.onclick = () => sendPatch({ engineMode: b.dataset.engine === 'shader' ? 'shader' : 'twin' }, true);
-});
-if ($('switchToTwinBtn')) $('switchToTwinBtn').onclick = () => sendPatch({ engineMode: 'twin' }, true);
 $('autoCaptureChk').onchange = (e) => sendPatch({ autoCaptureTwins: e.target.checked }, true);
 $('depthOccChk').onchange = (e) => sendPatch({ depthOcclusion: e.target.checked }, true);
 $('genDepthBtn').onclick = async () => {
