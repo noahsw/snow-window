@@ -17,10 +17,15 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Standalone fullscreen Sony Android TV / Google TV activity (v1.1).
- * Features persistent state, Day/Night Twins, OLED scene-lit snowflakes, nudge auto-fallback,
+ * Standalone fullscreen Sony Android TV / Google TV activity (v1.2).
+ * Features persistent state, Day/Night Twins, auto-slot & budget-capped auto-capture,
  * live SSE phone sync, PIN rotation, and Sony remote D-pad controls.
  */
 class MainActivity : Activity() {
@@ -39,6 +44,10 @@ class MainActivity : Activity() {
     private lateinit var qrPinHint: TextView
     private lateinit var hudBar: LinearLayout
     private lateinit var toastPill: TextView
+
+    private val autoCaptureExecutor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
+    private val autoCaptureInFlight = AtomicBoolean(false)
+    @Volatile private var autoCaptureStability = AutoCapturePolicy.StabilityState()
 
     @Volatile private var state = SnowState()
     private var lastBackMs = 0L
@@ -92,7 +101,7 @@ class MainActivity : Activity() {
                             .put("dyPx", res.dyPx.toDouble()),
                     )
                 }
-                if (consecutiveNudged >= 2 && state.autoNudgeFallback && state.engineMode == "twin") {
+                if (consecutiveNudged >= 4 && state.autoNudgeFallback && state.engineMode == "twin") {
                     applyState(state.copy(engineMode = "shader"), announce = false)
                     showToast("Camera moved — switched to Shader mode")
                 }
@@ -170,16 +179,17 @@ class MainActivity : Activity() {
                     return rtspPlayer.getStatusJson()
                 }
                 override fun captureSnapshotJpeg(): ByteArray? = renderer.captureSnapshotJpeg(glView)
+                override fun getAmbientLuma(): Float = renderer.latestAmbientLuma
                 override fun onTwinUpdated(slot: String) {
                     renderer.requestTwinReload()
                     when (slot) {
                         "all" -> showToast("Snow Twins cleared")
                         "night" -> {
-                            applyState(state.copy(engineMode = "twin", nightMode = "night"), announce = false)
+                            applyState(state.copy(engineMode = "twin", nightMode = "auto"), announce = false)
                             showToast("Night Snow Twin updated!")
                         }
                         else -> {
-                            applyState(state.copy(engineMode = "twin"), announce = false)
+                            applyState(state.copy(engineMode = "twin", nightMode = "auto"), announce = false)
                             showToast("Day Snow Twin updated!")
                         }
                     }
@@ -193,6 +203,74 @@ class MainActivity : Activity() {
         vault.loadTapoConfig()?.takeIf { it.host.isNotBlank() }?.let { saved ->
             rtspPlayer.connect(saved)
             applyState(state.copy(source = "tapo"), announce = false)
+        }
+
+        autoCaptureExecutor.scheduleWithFixedDelay({ checkAutoCapture() }, 60L, 60L, TimeUnit.SECONDS)
+    }
+
+    private fun checkAutoCapture() {
+        val st = state
+        val resolvedKey = vault.resolveApiKey()
+        val hasDay = File(filesDir, "snow-twin.img").exists()
+        val hasNight = File(filesDir, "snow-twin-night.img").exists()
+        val decision = AutoCapturePolicy.evaluate(
+            enabled = st.autoCaptureTwins,
+            isLiveTapo = st.source == "tapo" && rtspPlayer.status == "live",
+            hasApiKey = resolvedKey != null,
+            hasDayTwin = hasDay,
+            hasNightTwin = hasNight,
+            autoCaptureCount = st.autoCaptureCount,
+            ambientLuma = renderer.latestAmbientLuma,
+            nowMs = System.currentTimeMillis(),
+            prev = autoCaptureStability,
+        )
+        autoCaptureStability = decision.nextState
+        val targetSlot = decision.targetSlot ?: return
+        if (resolvedKey == null || !autoCaptureInFlight.compareAndSet(false, true)) return
+
+        try {
+            val snap = renderer.captureSnapshotJpeg(glView) ?: return
+            val result = AiSnowClient.generateSnowTwin(
+                imageBytes = snap,
+                mimeType = "image/jpeg",
+                intensity = "cozy",
+                timeOfDay = targetSlot,
+                apiKey = resolvedKey.second,
+                preferredProvider = resolvedKey.first,
+            )
+            if (targetSlot == "night") {
+                File(filesDir, "base-snapshot-night.img").writeBytes(snap)
+                if (!File(filesDir, "base-snapshot.img").exists()) {
+                    File(filesDir, "base-snapshot.img").writeBytes(snap)
+                }
+                File(filesDir, "snow-twin-night.img").writeBytes(result.bytes)
+            } else {
+                File(filesDir, "base-snapshot.img").writeBytes(snap)
+                File(filesDir, "snow-twin.img").writeBytes(result.bytes)
+            }
+            val nextCount = state.autoCaptureCount + 1
+            applyState(state.copy(autoCaptureCount = nextCount, engineMode = "twin", nightMode = "auto"), announce = false)
+            renderer.requestTwinReload()
+            if (::webServer.isInitialized) {
+                webServer.broadcastEvent(
+                    "twin",
+                    JSONObject()
+                        .put("hasDayTwin", File(filesDir, "snow-twin.img").exists())
+                        .put("hasNightTwin", File(filesDir, "snow-twin-night.img").exists())
+                        .put("dayUpdatedAt", File(filesDir, "snow-twin.img").lastModified())
+                        .put("nightUpdatedAt", File(filesDir, "snow-twin-night.img").lastModified())
+                        .put("ambientLuma", renderer.latestAmbientLuma.toDouble())
+                        .put("detectedSlot", AutoCapturePolicy.resolveSlot("auto", renderer.latestAmbientLuma))
+                        .put("autoCaptureTwins", state.autoCaptureTwins)
+                        .put("autoCaptureCount", nextCount)
+                        .put("autoCaptureLimit", AutoCapturePolicy.MAX_AUTO_CAPTURES),
+                )
+            }
+            showToast(if (targetSlot == "night") "Auto-captured Night Snow Twin!" else "Auto-captured Day Snow Twin!")
+        } catch (_: Exception) {
+            // Stay silent; cooldown prevents repeated retries/billing
+        } finally {
+            autoCaptureInFlight.set(false)
         }
     }
 
@@ -341,6 +419,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         uiHandler.removeCallbacksAndMessages(null)
+        autoCaptureExecutor.shutdownNow()
         webServer.stop()
         audioSynth.stop()
         rtspPlayer.release()

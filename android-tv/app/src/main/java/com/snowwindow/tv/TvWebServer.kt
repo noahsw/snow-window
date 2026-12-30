@@ -32,7 +32,32 @@ class TvWebServer(
         fun connectTapo(config: TapoConfig): JSONObject
         fun disconnectTapo(): JSONObject
         fun captureSnapshotJpeg(): ByteArray?
+        fun getAmbientLuma(): Float
         fun onTwinUpdated(slot: String)
+    }
+
+    private fun sniffImageMime(bytes: ByteArray): String =
+        if (bytes.size >= 4 && bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() && bytes[2] == 0x4E.toByte() && bytes[3] == 0x47.toByte()) {
+            "image/png"
+        } else {
+            "image/jpeg"
+        }
+
+    private fun buildTwinStatusJson(): JSONObject {
+        val dayFile = File(context.filesDir, "snow-twin.img")
+        val nightFile = File(context.filesDir, "snow-twin-night.img")
+        val luma = callbacks.getAmbientLuma()
+        val st = callbacks.getState()
+        return JSONObject()
+            .put("hasDayTwin", dayFile.exists())
+            .put("hasNightTwin", nightFile.exists())
+            .put("dayUpdatedAt", if (dayFile.exists()) dayFile.lastModified() else 0L)
+            .put("nightUpdatedAt", if (nightFile.exists()) nightFile.lastModified() else 0L)
+            .put("ambientLuma", luma.toDouble())
+            .put("detectedSlot", AutoCapturePolicy.resolveSlot("auto", luma))
+            .put("autoCaptureTwins", st.autoCaptureTwins)
+            .put("autoCaptureCount", st.autoCaptureCount)
+            .put("autoCaptureLimit", AutoCapturePolicy.MAX_AUTO_CAPTURES)
     }
 
     private val pool = Executors.newCachedThreadPool()
@@ -203,6 +228,7 @@ class TvWebServer(
                     output.write(head.toByteArray(Charsets.US_ASCII))
                     output.write("event: state\ndata: ${callbacks.getState().toJson()}\n\n".toByteArray(Charsets.UTF_8))
                     output.write("event: camera\ndata: ${callbacks.getCameraStatus()}\n\n".toByteArray(Charsets.UTF_8))
+                    output.write("event: twin\ndata: ${buildTwinStatusJson()}\n\n".toByteArray(Charsets.UTF_8))
                     output.flush()
                     sseClients.add(output)
                     // Keep thread alive with periodic SSE keepalive comments until disconnect
@@ -249,6 +275,30 @@ class TvWebServer(
                     if (jpg != null) send(200, "OK", "image/jpeg", jpg)
                     else sendJson(500, JSONObject().put("error", "No frame available yet."))
                 }
+                path == "/api/twin/status" && method == "GET" -> sendJson(200, buildTwinStatusJson())
+                path == "/api/twin/snow" && method == "GET" -> {
+                    val reqSlot = if (query["slot"] == "night") "night" else "day"
+                    val f = File(context.filesDir, if (reqSlot == "night") "snow-twin-night.img" else "snow-twin.img")
+                    if (query["demo"] == "1") {
+                        val bytes = context.assets.open(if (reqSlot == "night") "demo-snow-night.jpg" else "demo-snow.jpg").use { it.readBytes() }
+                        send(200, "OK", "image/jpeg", bytes)
+                    } else if (f.exists()) {
+                        val bytes = f.readBytes()
+                        send(200, "OK", sniffImageMime(bytes), bytes)
+                    } else {
+                        sendJson(404, JSONObject().put("error", "No custom $reqSlot Snow Twin yet."))
+                    }
+                }
+                path == "/api/twin/base" && method == "GET" -> {
+                    val reqSlot = if (query["slot"] == "night") "night" else "day"
+                    val f = File(context.filesDir, if (reqSlot == "night") "base-snapshot-night.img" else "base-snapshot.img")
+                    if (f.exists()) {
+                        val bytes = f.readBytes()
+                        send(200, "OK", sniffImageMime(bytes), bytes)
+                    } else {
+                        sendJson(404, JSONObject().put("error", "No saved base snapshot for $reqSlot."))
+                    }
+                }
                 path == "/api/secrets" && method == "GET" -> sendJson(200, vault.getAiSecretSummary())
                 path == "/api/secrets" && method == "POST" -> {
                     val body = JSONObject(String(bodyBytes, Charsets.UTF_8))
@@ -264,7 +314,7 @@ class TvWebServer(
                 }
                 path == "/api/twin/generate" && method == "POST" -> {
                     val body = JSONObject(String(bodyBytes, Charsets.UTF_8))
-                    val slot = if (body.optString("slot") == "night") "night" else "day"
+                    val slot = AutoCapturePolicy.resolveSlot(body.optString("slot", "auto"), callbacks.getAmbientLuma())
                     val intensity = body.optString("intensity", "cozy")
                     val rawKey = body.optString("apiKey", "").trim()
                     val saveKey = body.optBoolean("saveKey", false)
@@ -299,18 +349,20 @@ class TvWebServer(
                         File(context.filesDir, "snow-twin.img").writeBytes(result.bytes)
                     }
                     callbacks.onTwinUpdated(slot)
+                    broadcastEvent("twin", buildTwinStatusJson())
                     sendJson(
                         200,
                         JSONObject()
                             .put("ok", true)
                             .put("slot", slot)
                             .put("provider", result.provider)
-                            .put("savedToVault", rawKey.isNotEmpty() && saveKey),
+                            .put("savedToVault", rawKey.isNotEmpty() && saveKey)
+                            .put("twinStatus", buildTwinStatusJson()),
                     )
                 }
                 path == "/api/twin/upload" && method == "POST" -> {
                     val body = JSONObject(String(bodyBytes, Charsets.UTF_8))
-                    val slot = if (body.optString("slot") == "night") "night" else "day"
+                    val slot = AutoCapturePolicy.resolveSlot(body.optString("slot", "auto"), callbacks.getAmbientLuma())
                     val dataUrl = body.optString("snowDataUrl", "")
                     val comma = dataUrl.indexOf(',')
                     val b64 = if (comma >= 0) dataUrl.substring(comma + 1) else dataUrl
@@ -334,7 +386,8 @@ class TvWebServer(
                         File(context.filesDir, "snow-twin.img").writeBytes(snowBytes)
                     }
                     callbacks.onTwinUpdated(slot)
-                    sendJson(200, JSONObject().put("ok", true).put("slot", slot))
+                    broadcastEvent("twin", buildTwinStatusJson())
+                    sendJson(200, JSONObject().put("ok", true).put("slot", slot).put("twinStatus", buildTwinStatusJson()))
                 }
                 path == "/api/twin" && method == "DELETE" -> {
                     val slotParam = query["slot"] ?: "all"
@@ -347,7 +400,8 @@ class TvWebServer(
                         File(context.filesDir, "base-snapshot-night.img").delete()
                     }
                     callbacks.onTwinUpdated(slotParam)
-                    sendJson(200, JSONObject().put("ok", true))
+                    broadcastEvent("twin", buildTwinStatusJson())
+                    sendJson(200, JSONObject().put("ok", true).put("twinStatus", buildTwinStatusJson()))
                 }
                 else -> sendJson(404, JSONObject().put("error", "Not found"))
             }

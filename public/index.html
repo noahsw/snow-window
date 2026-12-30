@@ -120,7 +120,7 @@
           <div class="switch-row" style="margin-top:2px;">
             <span class="helper-text" style="color:var(--ink);">Auto-fallback to Shader if camera is bumped</span>
             <label class="switch">
-              <input id="swNudgeFallback" type="checkbox" checked />
+              <input id="swNudgeFallback" type="checkbox" />
               <span class="switch-track"></span>
             </label>
           </div>
@@ -380,7 +380,7 @@
       </div>
 
       <div class="wizard-body">
-        <!-- Left column: Live snapshot preview -->
+        <!-- Left column: Live snapshot & generated twin preview -->
         <div class="wizard-col">
           <div class="section-label">1. Camera Frame Snapshot</div>
           <div class="wizard-preview-frame">
@@ -390,6 +390,13 @@
             <span class="helper-text">Wait until no car or person is walking through frame.</span>
             <button class="btn" id="wizardRetakeBtn" type="button" style="flex-shrink:0;">Retake</button>
           </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:4px;">
+            <div class="section-label">Generated Snow Twin</div>
+            <span class="detect-badge" id="wizardTwinPreviewStatus">Not generated yet</span>
+          </div>
+          <div class="wizard-preview-frame" id="wizardTwinPreviewWrap">
+            <img id="wizardTwinPreviewImg" alt="Generated Snow Twin preview" />
+          </div>
           <div class="callout">
             <strong>Tip:</strong> Only re-run this if your camera is bumped or moved. Day &amp; evening light changes adapt automatically in real time.
           </div>
@@ -398,9 +405,10 @@
         <!-- Right column: 1-Click Generator or Free Manual -->
         <div class="wizard-col">
           <div class="section-label">2. Twin Slot</div>
-          <div class="segmented" id="wizardSlotSeg">
-            <button class="seg-btn is-active" data-slot="day" type="button">Day Twin</button>
-            <button class="seg-btn" data-slot="night" type="button">Night Twin (OLED)</button>
+          <div class="segmented cols-3" id="wizardSlotSeg">
+            <button class="seg-btn is-active" data-slot="auto" type="button">Auto</button>
+            <button class="seg-btn" data-slot="day" type="button">Day Twin</button>
+            <button class="seg-btn" data-slot="night" type="button">Night Twin</button>
           </div>
 
           <div class="section-label" style="margin-top:2px;">3. Snow Depth</div>

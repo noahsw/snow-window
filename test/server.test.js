@@ -39,7 +39,7 @@ test('Snow Window HTTP API and views work end-to-end', async () => {
     assert.equal(s0.source, 'demo');
     assert.equal(s0.engineMode, 'twin');
     assert.equal(s0.nightMode, 'auto');
-    assert.equal(s0.autoNudgeFallback, true);
+    assert.equal(s0.autoNudgeFallback, false);
 
     const s1 = await (
       await fetch(`${base}/api/state`, {
@@ -51,7 +51,7 @@ test('Snow Window HTTP API and views work end-to-end', async () => {
           frost: 0.44,
           preset: 'storm',
           nightMode: 'night',
-          autoNudgeFallback: false,
+          autoNudgeFallback: true,
         }),
       })
     ).json();
@@ -60,18 +60,18 @@ test('Snow Window HTTP API and views work end-to-end', async () => {
     assert.equal(s1.frost, 0.44);
     assert.equal(s1.preset, 'storm');
     assert.equal(s1.nightMode, 'night');
-    assert.equal(s1.autoNudgeFallback, false);
+    assert.equal(s1.autoNudgeFallback, true);
     assert.ok(fs.existsSync(path.join(tmpDir, 'state.json')));
 
     const sInvalid = await (
       await fetch(`${base}/api/state`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ nightMode: 'invalid-mode', autoNudgeFallback: true }),
+        body: JSON.stringify({ nightMode: 'invalid-mode', autoNudgeFallback: false }),
       })
     ).json();
     assert.equal(sInvalid.nightMode, 'night');
-    assert.equal(sInvalid.autoNudgeFallback, true);
+    assert.equal(sInvalid.autoNudgeFallback, false);
 
     // Network info returns valid QR SVGs
     const net = await (await fetch(`${base}/api/network`)).json();
@@ -121,7 +121,7 @@ test('Snow Window HTTP API and views work end-to-end', async () => {
       await fetch(`${base}/api/twin/upload`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ slot: 'night', snowDataUrl: TINY_PNG_DATA_URL }),
+        body: JSON.stringify({ slot: 'auto', ambientLuma: 0.12, snowDataUrl: TINY_PNG_DATA_URL }),
       })
     ).json();
     assert.equal(tUpNight.ok, true);

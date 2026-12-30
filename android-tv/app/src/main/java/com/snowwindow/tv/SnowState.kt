@@ -22,7 +22,9 @@ data class SnowState(
     val autoBuildup: Boolean = false,
     val autoBuildupMinutes: Float = 10f,
     val autoBuildupStartedAt: Long = 0L,
-    val autoNudgeFallback: Boolean = true,
+    val autoNudgeFallback: Boolean = false,
+    val autoCaptureTwins: Boolean = false,
+    val autoCaptureCount: Int = 0,
     val audioEnabled: Boolean = false,
     val windVolume: Float = 0.55f,
     val fireplaceVolume: Float = 0.35f,
@@ -56,6 +58,9 @@ data class SnowState(
             !newBuildup -> 0L
             else -> autoBuildupStartedAt
         }
+        val newAutoCaptureCount = if (patch.has("autoCaptureCount") && !patch.isNull("autoCaptureCount")) {
+            patch.optInt("autoCaptureCount", autoCaptureCount).coerceIn(0, 20)
+        } else autoCaptureCount
 
         return copy(
             source = newSource,
@@ -77,6 +82,8 @@ data class SnowState(
             autoBuildupMinutes = newBuildupMins,
             autoBuildupStartedAt = newStartedAt,
             autoNudgeFallback = if (patch.has("autoNudgeFallback")) patch.optBoolean("autoNudgeFallback", autoNudgeFallback) else autoNudgeFallback,
+            autoCaptureTwins = if (patch.has("autoCaptureTwins")) patch.optBoolean("autoCaptureTwins", autoCaptureTwins) else autoCaptureTwins,
+            autoCaptureCount = newAutoCaptureCount,
             audioEnabled = if (patch.has("audioEnabled")) patch.optBoolean("audioEnabled", audioEnabled) else audioEnabled,
             windVolume = optUnit("windVolume", windVolume),
             fireplaceVolume = optUnit("fireplaceVolume", fireplaceVolume),
@@ -103,6 +110,8 @@ data class SnowState(
         put("autoBuildupMinutes", autoBuildupMinutes.toDouble())
         put("autoBuildupStartedAt", if (autoBuildupStartedAt > 0L) autoBuildupStartedAt else JSONObject.NULL)
         put("autoNudgeFallback", autoNudgeFallback)
+        put("autoCaptureTwins", autoCaptureTwins)
+        put("autoCaptureCount", autoCaptureCount)
         put("audioEnabled", audioEnabled)
         put("windVolume", windVolume.toDouble())
         put("fireplaceVolume", fireplaceVolume.toDouble())

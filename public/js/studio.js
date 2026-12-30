@@ -62,7 +62,7 @@ let aiSecrets = {
   anyConfigured: false,
   defaultProvider: null,
 };
-let wizardSlot = 'day';
+let wizardSlot = 'auto';
 let wizardDepth = 'cozy';
 let wizardMethod = 'ai';
 let wizardSwitchKey = false;
@@ -86,7 +86,7 @@ let state = {
   autoBuildup: false,
   autoBuildupMinutes: 10,
   autoBuildupStartedAt: null,
-  autoNudgeFallback: true,
+  autoNudgeFallback: false,
   audioEnabled: false,
   windVolume: 0.55,
   fireplaceVolume: 0.35,
@@ -220,7 +220,7 @@ function renderUiFromState() {
     btn.classList.toggle('is-active', btn.dataset.night === nm);
   });
   const swNudge = $('swNudgeFallback');
-  if (swNudge) swNudge.checked = state.autoNudgeFallback !== false;
+  if (swNudge) swNudge.checked = Boolean(state.autoNudgeFallback);
 
   // Sliders
   const bindVal = (slId, valId, value, fmt = pct) => {
@@ -303,6 +303,7 @@ async function loadNetworkInfo() {
     cameraStatus.ffmpegAvailable = Boolean(networkInfo.ffmpegAvailable);
     renderCameraStatus();
     renderWizardKeyUi();
+    refreshWizardTwinPreview();
   } catch {
     // Non-fatal
   }
@@ -393,6 +394,37 @@ function captureWizardSnapshot() {
   if (dataUrl) $('wizardSnapImg').src = dataUrl;
 }
 
+function resolvePreviewSlot() {
+  if (wizardSlot === 'night') return 'night';
+  if (wizardSlot === 'day') return 'day';
+  return state.nightMode === 'night' ? 'night' : 'day';
+}
+
+function refreshWizardTwinPreview() {
+  const wrap = $('wizardTwinPreviewWrap');
+  const img = $('wizardTwinPreviewImg');
+  const badge = $('wizardTwinPreviewStatus');
+  if (!wrap || !img || !badge) return;
+  const slot = resolvePreviewSlot();
+  const hasCustom = slot === 'night' ? hasCustomNightTwin : hasCustomDayTwin;
+  const label = slot === 'night' ? 'Night' : 'Day';
+  badge.classList.remove('is-detected', 'is-warn');
+  if (hasCustom) {
+    img.src = `/api/twin/snow?slot=${slot}&t=${Date.now()}`;
+    wrap.classList.remove('hidden');
+    badge.classList.add('is-detected');
+    badge.textContent = `${label} Twin active`;
+  } else if (state.source === 'demo') {
+    img.src = `/api/twin/snow?slot=${slot}&demo=1&t=${Date.now()}`;
+    wrap.classList.remove('hidden');
+    badge.textContent = `Demo ${label.toLowerCase()} preview`;
+  } else {
+    img.removeAttribute('src');
+    wrap.classList.add('hidden');
+    badge.textContent = `No custom ${label} twin yet`;
+  }
+}
+
 function openTwinWizard() {
   $('drawer').classList.remove('is-open');
   $('dockDrawerBtn').classList.remove('is-active');
@@ -400,6 +432,7 @@ function openTwinWizard() {
   $('wizardFeedback').classList.add('hidden');
   $('wizardDoneRow').classList.add('hidden');
   captureWizardSnapshot();
+  refreshWizardTwinPreview();
   loadNetworkInfo();
   const modal = $('twinWizardModal');
   modal.classList.add('is-open');
@@ -514,6 +547,7 @@ function connectWebSocket() {
       }
       hasCustomTwin = hasCustomDayTwin;
       await reloadTwinAssets();
+      refreshWizardTwinPreview();
       showToast(msg.source === 'demo' ? 'Reverted to demo snow twin' : `${msg.slot === 'night' ? 'Night' : 'Day'} Snow Twin updated live`);
     } else if (msg.type === 'maskUpdated') {
       if (msg.cleared) {
@@ -638,27 +672,30 @@ async function handleTwinFileUpload(file, { fromWizard = false } = {}) {
     const snowDataUrl = await readFileAsDataUrl(file);
     const baseDataUrl = (fromWizard && wizardSnapshotDataUrl) || engine.captureSnapshotDataUrl('image/jpeg', 0.9);
     const slot = fromWizard ? wizardSlot : 'day';
+    const ambientLuma = state.nightMode === 'night' ? 0.1 : 0.68;
     const res = await fetch('/api/twin/upload', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ slot, snowDataUrl, baseDataUrl, intensity: 'custom' }),
+      body: JSON.stringify({ slot, ambientLuma, snowDataUrl, baseDataUrl, intensity: 'custom' }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Upload failed');
-    if (slot === 'night') hasCustomNightTwin = true;
+    const resolvedSlot = data.slot === 'night' ? 'night' : 'day';
+    if (resolvedSlot === 'night') hasCustomNightTwin = true;
     else hasCustomDayTwin = true;
     hasCustomTwin = hasCustomDayTwin;
     await reloadTwinAssets();
+    refreshWizardTwinPreview();
     sendPatch({
       engineMode: 'twin',
-      ...(slot === 'night' ? { nightMode: 'night' } : {}),
+      nightMode: 'auto',
     }, { immediate: true });
     if (fromWizard) {
       feedback.className = 'callout is-ok';
-      feedback.textContent = 'Snow twin loaded and synced live to your Sony TV!';
+      feedback.textContent = `${resolvedSlot === 'night' ? 'Night' : 'Day'} Snow Twin loaded and synced live to your Sony TV!`;
       $('wizardDoneRow').classList.remove('hidden');
     }
-    showToast('Custom Snow Twin loaded live!');
+    showToast(`${resolvedSlot === 'night' ? 'Night' : 'Day'} Snow Twin loaded live!`);
   } catch (err) {
     if (fromWizard) {
       feedback.className = 'callout is-warn';
@@ -902,8 +939,10 @@ function wireEvents() {
 
   document.querySelectorAll('#wizardSlotSeg .seg-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
-      wizardSlot = btn.dataset.slot === 'night' ? 'night' : 'day';
+      const s = btn.dataset.slot;
+      wizardSlot = s === 'night' || s === 'day' ? s : 'auto';
       document.querySelectorAll('#wizardSlotSeg .seg-btn').forEach((b) => b.classList.toggle('is-active', b === btn));
+      refreshWizardTwinPreview();
     });
   });
 
@@ -972,17 +1011,19 @@ function wireEvents() {
       return;
     }
 
+    const slotLabel = wizardSlot === 'auto' ? 'auto-matched' : (wizardSlot === 'night' ? 'Night' : 'Day');
     btn.disabled = true;
-    btn.textContent = `Generating ${wizardSlot === 'night' ? 'Night' : 'Day'} Snow Twin…`;
+    btn.textContent = `Generating ${slotLabel} Snow Twin…`;
     $('wizardDoneRow').classList.add('hidden');
     feedback.className = 'callout';
-    feedback.textContent = `Transforming your single camera snapshot into a ${wizardSlot} winter scene… (~10–20s)`;
+    feedback.textContent = `Transforming your single camera snapshot into a ${slotLabel.toLowerCase()} winter scene… (~10–20s)`;
 
     try {
       const snapshotDataUrl = wizardSnapshotDataUrl || engine.captureSnapshotDataUrl('image/jpeg', 0.92);
       const payload = {
         snapshotDataUrl,
         slot: wizardSlot,
+        ambientLuma: state.nightMode === 'night' ? 0.1 : 0.68,
         intensity: wizardDepth,
         provider: useSaved ? aiSecrets.defaultProvider || 'auto' : detectKeyProviderClient(rawKey) || 'auto',
       };
@@ -1008,18 +1049,20 @@ function wireEvents() {
         updateDetectBadge();
       }
 
-      if (wizardSlot === 'night') hasCustomNightTwin = true;
+      const resolvedSlot = data.slot === 'night' ? 'night' : 'day';
+      if (resolvedSlot === 'night') hasCustomNightTwin = true;
       else hasCustomDayTwin = true;
       hasCustomTwin = hasCustomDayTwin;
       await reloadTwinAssets();
+      refreshWizardTwinPreview();
       sendPatch({
         engineMode: 'twin',
-        ...(wizardSlot === 'night' ? { nightMode: 'night' } : {}),
+        nightMode: 'auto',
       }, { immediate: true });
       feedback.className = 'callout is-ok';
       feedback.textContent = data.savedToVault
-        ? `${wizardSlot === 'night' ? 'Night' : 'Day'} Snow Twin created & synced live! Key saved encrypted locally (0600).`
-        : `${wizardSlot === 'night' ? 'Night' : 'Day'} Snow Twin created & synced live! Key discarded from memory.`;
+        ? `${resolvedSlot === 'night' ? 'Night' : 'Day'} Snow Twin created & synced live! Key saved encrypted locally (0600).`
+        : `${resolvedSlot === 'night' ? 'Night' : 'Day'} Snow Twin created & synced live! Key discarded from memory.`;
       $('wizardDoneRow').classList.remove('hidden');
     } catch (err) {
       feedback.className = 'callout is-warn';
@@ -1073,6 +1116,7 @@ function wireEvents() {
     hasCustomNightTwin = false;
     hasCustomTwin = false;
     await reloadTwinAssets();
+    refreshWizardTwinPreview();
     $('wizardFeedback').classList.add('hidden');
     showToast('Reverted to demo Day & Night snow twins');
   });
@@ -1157,7 +1201,7 @@ async function boot() {
         $('glError').classList.add('is-visible');
       },
       onAlignmentChange: (res) => {
-        if (res.consecutiveNudged >= 2 && state.autoNudgeFallback && state.engineMode === 'twin') {
+        if (res.consecutiveNudged >= 4 && state.autoNudgeFallback && state.engineMode === 'twin') {
           sendPatch({ engineMode: 'shader' }, { immediate: true });
           showToast('Camera moved — switched to Shader mode. Regenerate Snow Twin when ready.');
         }

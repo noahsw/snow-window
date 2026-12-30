@@ -61,7 +61,7 @@ const DEFAULT_STATE = {
   fireplaceVolume: 0.35,
   stealthTv: true,
   nightMode: 'auto',         // 'auto' | 'day' | 'night'
-  autoNudgeFallback: true,
+  autoNudgeFallback: false,
 };
 
 const VALID_SOURCES = new Set(['demo', 'tapo', 'webcam', 'upload']);
@@ -551,7 +551,11 @@ function createApp(options = {}) {
 
       if (pathname === '/api/twin/upload' && method === 'POST') {
         const body = await readJsonBody(req);
-        const slot = normalizeSlot(body.slot);
+        const rawSlot = String(body.slot || 'auto').toLowerCase();
+        const luma = body.ambientLuma !== undefined && body.ambientLuma !== null && Number.isFinite(Number(body.ambientLuma))
+          ? Number(body.ambientLuma)
+          : 0.68;
+        const slot = rawSlot === 'auto' ? (luma < 0.30 ? 'night' : 'day') : normalizeSlot(rawSlot);
         const snow = parseDataUrl(body.snowDataUrl);
         if (!snow) {
           return sendJson(res, 400, { error: 'Provide a valid base64 image data URL (PNG, JPEG, or WebP) as snowDataUrl.' });
@@ -572,7 +576,11 @@ function createApp(options = {}) {
 
       if (pathname === '/api/twin/generate' && method === 'POST') {
         const body = await readJsonBody(req);
-        const slot = normalizeSlot(body.slot);
+        const rawSlot = String(body.slot || 'auto').toLowerCase();
+        const luma = body.ambientLuma !== undefined && body.ambientLuma !== null && Number.isFinite(Number(body.ambientLuma))
+          ? Number(body.ambientLuma)
+          : 0.68;
+        const slot = rawSlot === 'auto' ? (luma < 0.30 ? 'night' : 'day') : normalizeSlot(rawSlot);
         const snap = body.snapshotDataUrl ? parseDataUrl(body.snapshotDataUrl) : null;
         let imageBuffer = snap ? snap.buffer : tapo.latestFrame;
         let mimeType = snap ? snap.mimeType : 'image/jpeg';

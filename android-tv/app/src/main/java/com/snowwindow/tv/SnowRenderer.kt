@@ -109,6 +109,13 @@ class SnowRenderer(
     private var ambientEstimate = 0.68f
     private var smoothNightBlend = 0f
 
+    @Volatile var latestAmbientLuma: Float = 0.68f
+        private set
+    @Volatile var hasCustomDay: Boolean = false
+        private set
+    @Volatile var hasCustomNight: Boolean = false
+        private set
+
     fun updateState(newState: SnowState) {
         val srcChanged = newState.source != state.source
         state = newState
@@ -132,6 +139,8 @@ class SnowRenderer(
     fun requestTwinReload() {
         reloadTwinPending.set(true)
     }
+
+    fun isDemoMode(): Boolean = state.source == "demo"
 
     fun captureSnapshotJpeg(glView: GLSurfaceView, timeoutMs: Long = 2000L): ByteArray? {
         val latch = CountDownLatch(1)
@@ -387,9 +396,10 @@ class SnowRenderer(
                 p += 4
             }
             ambientEstimate = (lumSum / (alignW * alignH)).toFloat()
+            latestAmbientLuma = ambientEstimate
 
             val edges = baseEdges
-            if (st.source == "tapo" && st.engineMode == "twin" && edges != null) {
+            if (st.source == "tapo" && st.engineMode == "twin" && edges != null && ambientEstimate >= 0.20f) {
                 val liveEdges = AlignmentTracker.computeEdgeMap(alignBytes, alignW, alignH)
                 val res = AlignmentTracker.estimateShiftAndScore(liveEdges, edges, alignW, alignH, 3)
                 if (res.status == "nudged") {
@@ -477,6 +487,8 @@ class SnowRenderer(
 
     private fun loadTwinOrDemoTextures() {
         if (state.source == "demo") {
+            hasCustomDay = false
+            hasCustomNight = false
             loadAssetTexture(baseSnapTex, "demo-clear.jpg", cacheEdges = true)
             hasTwin = loadAssetTexture(snowTwinTex, "demo-snow.jpg")
             hasNightTwin = loadAssetTexture(snowTwinNightTex, "demo-snow-night.jpg")
@@ -489,20 +501,32 @@ class SnowRenderer(
             !hasDayFile && !hasNightFile -> {
                 hasTwin = false
                 hasNightTwin = false
+                hasCustomDay = false
+                hasCustomNight = false
                 baseEdges = null
             }
             hasDayFile && hasNightFile -> {
                 hasTwin = loadFileTexture(snowTwinTex, snowTwinDayFile)
                 hasNightTwin = loadFileTexture(snowTwinNightTex, snowTwinNightFile)
+                hasCustomDay = hasTwin
+                hasCustomNight = hasNightTwin
                 val loadedBase = (baseSnapFile.exists() && loadFileTexture(baseSnapTex, baseSnapFile, cacheEdges = true)) ||
                     (baseSnapNightFile.exists() && loadFileTexture(baseSnapTex, baseSnapNightFile, cacheEdges = true))
-                if (!loadedBase) loadFileTexture(baseSnapTex, snowTwinDayFile, cacheEdges = true)
+                if (!loadedBase) {
+                    baseEdges = null
+                    loadFileTexture(baseSnapTex, snowTwinDayFile, cacheEdges = false)
+                }
             }
             hasDayFile -> {
                 hasTwin = loadFileTexture(snowTwinTex, snowTwinDayFile)
                 hasNightTwin = false
+                hasCustomDay = hasTwin
+                hasCustomNight = false
                 val loadedBase = baseSnapFile.exists() && loadFileTexture(baseSnapTex, baseSnapFile, cacheEdges = true)
-                if (!loadedBase) loadFileTexture(baseSnapTex, snowTwinDayFile, cacheEdges = true)
+                if (!loadedBase) {
+                    baseEdges = null
+                    loadFileTexture(baseSnapTex, snowTwinDayFile, cacheEdges = false)
+                }
             }
             else -> {
                 // Night-only custom twin: bind into both slots so the demo backyard never bleeds in
@@ -510,9 +534,14 @@ class SnowRenderer(
                     loadFileTexture(snowTwinTex, snowTwinNightFile)
                 hasTwin = loaded
                 hasNightTwin = loaded
+                hasCustomDay = false
+                hasCustomNight = loaded
                 val loadedBase = (baseSnapNightFile.exists() && loadFileTexture(baseSnapTex, baseSnapNightFile, cacheEdges = true)) ||
                     (baseSnapFile.exists() && loadFileTexture(baseSnapTex, baseSnapFile, cacheEdges = true))
-                if (!loadedBase) loadFileTexture(baseSnapTex, snowTwinNightFile, cacheEdges = true)
+                if (!loadedBase) {
+                    baseEdges = null
+                    loadFileTexture(baseSnapTex, snowTwinNightFile, cacheEdges = false)
+                }
             }
         }
     }
