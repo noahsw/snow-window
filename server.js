@@ -642,6 +642,7 @@ function createApp(options = {}) {
           slot,
           hasCustomTwin: true,
           provider: meta.source,
+          model: result.model,
           savedToVault,
           aiSecrets: isLoopbackRequest(req) ? vault.getPublicSummary() : undefined,
           updatedAt: meta.updatedAt,

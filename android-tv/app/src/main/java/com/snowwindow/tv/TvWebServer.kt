@@ -356,6 +356,7 @@ class TvWebServer(
                             .put("ok", true)
                             .put("slot", slot)
                             .put("provider", result.provider)
+                            .put("model", result.model)
                             .put("savedToVault", rawKey.isNotEmpty() && saveKey)
                             .put("twinStatus", buildTwinStatusJson()),
                     )

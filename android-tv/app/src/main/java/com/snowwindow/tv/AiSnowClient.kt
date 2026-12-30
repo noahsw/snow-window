@@ -11,23 +11,46 @@ import java.net.URLEncoder
 import java.util.UUID
 
 /**
- * Calls Google Gemini (gemini-2.5-flash-image) or OpenAI (gpt-image-1) via standard HttpsURLConnection.
+ * Calls Google Gemini (gemini-nano-banana-3 at 2K, falling back to gemini-nano-banana-2.1 / gemini-2.5-flash-image)
+ * or OpenAI (gpt-image-2.6-sunburst, falling back to gpt-image-2.6-flare) via standard HttpURLConnection.
  * Supports both Day and Night camera-locked Snow Twin prompts.
  */
 object AiSnowClient {
-    data class TwinResult(val bytes: ByteArray, val mimeType: String, val provider: String)
+    data class TwinResult(val bytes: ByteArray, val mimeType: String, val provider: String, val model: String)
+
+    val GEMINI_MODELS = listOf("gemini-nano-banana-3", "gemini-nano-banana-2.1", "gemini-2.5-flash-image")
+    val OPENAI_MODELS = listOf("gpt-image-2.6-sunburst", "gpt-image-2.6-flare")
+
+    fun supportsImageConfig(model: String): Boolean = !model.startsWith("gemini-2.5")
+
+    fun isAuthError(httpCode: Int, message: String): Boolean {
+        if (httpCode == 401) return true
+        val lower = message.lowercase()
+        return lower.contains("api_key_invalid") ||
+            lower.contains("api key not valid") ||
+            lower.contains("invalid api key") ||
+            lower.contains("incorrect api key")
+    }
+
+    fun shouldFallback(httpCode: Int, message: String): Boolean =
+        !isAuthError(httpCode, message) && httpCode in listOf(400, 403, 404, 429, 500, 503)
 
     private val DAY_PROMPTS = mapOf(
-        "light" to "Exact pixel-aligned winter transformation of the attached photo from the identical camera angle, lens, and object positions. Add a light, fresh dusting of natural white snow across the lawn, walkway, deck railing tops, roof surfaces, fence tops, and upper tree branches, letting bits of grass and dark wood still peek through. Keep all structures, sky, and camera framing identical. Cool soft overcast winter lighting. Do NOT draw falling snowflakes in the air, no text, no timestamps, no watermarks.",
-        "cozy" to "Exact pixel-aligned winter transformation of the attached photo from the identical camera angle, lens, and object positions. Cover the ground, lawn, walkway, deck railing tops, fence top edge, roofs, and tree branches in cozy, natural, softly drifted white snow with cool slate-blue shadows. Keep every structure, window, tree trunk, and object in its exact original pixel position. Soft overcast winter daylight. Do NOT draw falling snowflakes in the air, no text, no timestamps, no watermarks.",
-        "deep" to "Exact pixel-aligned winter transformation of the attached photo from the identical camera angle, lens, and object positions. Cover the ground, lawn, walkway, patio, deck railings, fence top, roofs, evergreens, and tree branches in thick, deep, freshly drifted winter snow several inches deep with natural pillowy curves and cool slate-blue shadows. Keep every structure, fence post, wall, and camera position pixel-aligned. Soft overcast winter sky. Do NOT draw falling snowflakes in the air, no text, no timestamps, no watermarks.",
+        "light" to "Exact pixel-aligned winter transformation of the attached photo from the identical camera angle, lens, and object positions. Add a fresh, clearly visible dusting of white snow across every visible house roof, pitched roofline, gable, eaves, porch roof, chimney cap, window ledge/sill, shed roof, fence top, deck railing, lawn, and walkway, as well as upper tree canopies, evergreen boughs, shrubs, and tree branches, letting bits of dark wood, shingles, and grass peek through. Keep every structure, window, tree trunk, and object in its exact original pixel position. Cool soft overcast winter daylight. Do NOT draw falling snowflakes in the air, no text, no timestamps, no watermarks.",
+        "cozy" to "Exact pixel-aligned winter transformation of the attached photo from the identical camera angle, lens, and object positions. Heavily blanket every visible house roof, pitched roofline, gable, eaves, porch roof, chimney cap, window ledge/sill, shed roof, fence top, deck railing, lawn, and walkway in cozy, thick, softly drifted white snow with cool slate-blue shadows. Load every tree canopy, evergreen bough, shrub, hedge, and tree branch with generous clings of natural white snow. Keep every structure, window, tree trunk, and object in its exact original pixel position. Soft overcast winter daylight. Do NOT draw falling snowflakes in the air, no text, no timestamps, no watermarks.",
+        "deep" to "Exact pixel-aligned winter transformation of the attached photo from the identical camera angle, lens, and object positions. Bury every visible house roof, pitched roofline, gable, eaves, porch roof, chimney cap, window ledge/sill, shed roof, patio, deck railing, fence top, lawn, and walkway under thick, deep, pillowy drifts of fresh white winter snow several inches deep with cool slate-blue shadows. Weigh down every tree canopy, evergreen bough, shrub, hedge, and tree branch with heavy, thick caps of freshly fallen snow. Keep every structure, window, fence post, wall, tree trunk, and camera position strictly pixel-aligned. Soft overcast winter sky. Do NOT draw falling snowflakes in the air, no text, no timestamps, no watermarks.",
     )
 
     private val NIGHT_PROMPTS = mapOf(
-        "light" to "Exact pixel-aligned nighttime winter transformation of the attached photo from the identical camera angle, lens, and object positions. Add a light dusting of snow on the ground, walkway, deck railings, fence tops, roofs, and upper branches. Transform the lighting to serene winter night: deep twilight-blue overcast night sky, subtle warm golden porch light glow near structures, soft warm lit neighboring windows if visible, and cool moonlit slate-blue shadows. Realistic low-light photography with rich dark blacks. Do NOT draw falling snowflakes in the air, no text, no timestamps, no watermarks.",
-        "cozy" to "Exact pixel-aligned nighttime winter transformation of the attached photo from the identical camera angle, lens, and object positions. Cover the ground, lawn, walkway, deck railing tops, fence top edge, roofs, and tree branches in cozy drifted snow under serene winter night lighting: deep twilight-blue night sky, subtle warm golden amber porch light spilling onto nearby snow and railings, soft warm lit windows in neighboring buildings if visible, and cool moonlit slate-blue shadows across the yard. Realistic low-light photography with rich OLED blacks. Do NOT draw falling snowflakes in the air, no text, no timestamps, no watermarks.",
-        "deep" to "Exact pixel-aligned nighttime winter transformation of the attached photo from the identical camera angle, lens, and object positions. Cover the ground, lawn, walkway, deck railings, fence top, roofs, evergreens, and branches in thick, deep freshly drifted snow under serene winter night lighting: deep dark twilight-blue sky, warm golden amber porch light spilling across deep snowy contours, subtle warm lit neighboring windows if visible, and cool moonlit slate-blue shadows. Realistic low-light photography with rich dark blacks. Do NOT draw falling snowflakes in the air, no text, no timestamps, no watermarks.",
+        "light" to "Exact pixel-aligned nighttime winter transformation of the attached photo from the identical camera angle, lens, and object positions. Even in dark areas, add a clearly visible dusting of crisp white snow across every visible house roof, pitched roofline, gable, eaves, porch roof, chimney cap, window ledge/sill, shed roof, fence top, deck railing, ground, lawn, walkway, and across every tree canopy, evergreen bough, shrub, and tree branch. Illuminate the scene with serene winter moonlight and soft overcast twilight skyglow so the snow on distant houses, rooftops, and trees clearly reads as pale silvery-blue snow (never crushed to pure black), with gentle warm golden porch light glow near structures and soft warm lit neighboring windows if visible. Realistic low-light winter photography. Do NOT draw falling snowflakes in the air, no text, no timestamps, no watermarks.",
+        "cozy" to "Exact pixel-aligned nighttime winter transformation of the attached photo from the identical camera angle, lens, and object positions. Even where the source frame is dark, thickly blanket every visible house roof, pitched roofline, gable, eaves, porch roof, chimney cap, window ledge/sill, shed roof, fence top, deck railing, lawn, and walkway in cozy drifted snow, and load every tree canopy, evergreen bough, shrub, hedge, and tree branch with generous visible white snow. Illuminate the entire scene with serene winter moonlight and luminous overcast twilight-blue skyglow so the snow-covered roofs, houses, and trees stand out brightly as crisp silvery-white and cool moonlit slate-blue snow (never crushed to dark black), accented by gentle warm amber porch light spilling onto nearby snow and soft warm lit windows in neighboring buildings if visible. Realistic low-light winter photography. Do NOT draw falling snowflakes in the air, no text, no timestamps, no watermarks.",
+        "deep" to "Exact pixel-aligned nighttime winter transformation of the attached photo from the identical camera angle, lens, and object positions. Even where the source frame is very dark, bury every visible house roof, pitched roofline, gable, eaves, porch roof, chimney cap, window ledge/sill, shed roof, patio, deck railing, fence top, lawn, and walkway under thick, deep, pillowy drifts of fresh winter snow, and weigh down every tree canopy, evergreen bough, shrub, hedge, and tree branch with heavy, bright caps of freshly fallen snow. Illuminate the entire scene with bright winter moonlight and luminous overcast twilight-blue skyglow so every snow-covered roofline, house, evergreen, and tree stands out clearly in crisp silvery-white and cool moonlit blue (never crushed to black), with warm golden amber porch light spilling across deep snowy contours and soft warm lit neighboring windows if visible. Realistic low-light winter photography. Do NOT draw falling snowflakes in the air, no text, no timestamps, no watermarks.",
     )
+
+    fun promptFor(intensity: String = "cozy", timeOfDay: String = "day"): String {
+        val bank = if (timeOfDay == "night") NIGHT_PROMPTS else DAY_PROMPTS
+        return bank[intensity] ?: bank["cozy"]!!
+    }
 
     fun generateSnowTwin(
         imageBytes: ByteArray,
@@ -42,8 +65,7 @@ object AiSnowClient {
             preferredProvider == "gemini" || preferredProvider == "openai" -> preferredProvider
             else -> SecretUtils.detectProvider(cleanKey) ?: "gemini"
         }
-        val bank = if (timeOfDay == "night") NIGHT_PROMPTS else DAY_PROMPTS
-        val prompt = bank[intensity] ?: bank["cozy"]!!
+        val prompt = promptFor(intensity, timeOfDay)
         return try {
             if (provider == "openai") {
                 generateWithOpenAi(imageBytes, mimeType, prompt, cleanKey)
@@ -61,62 +83,80 @@ object AiSnowClient {
         prompt: String,
         apiKey: String,
     ): TwinResult {
-        val model = "gemini-2.5-flash-image"
-        val url = URL("https://generativelanguage.googleapis.com/v1beta/models/${URLEncoder.encode(model, "UTF-8")}:generateContent")
-        val conn = (url.openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = 15_000
-            readTimeout = 60_000
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json")
-            setRequestProperty("x-goog-api-key", apiKey)
-        }
-
-        val payload = JSONObject().apply {
-            put(
-                "contents",
-                JSONArray().put(
-                    JSONObject().put(
-                        "parts",
-                        JSONArray()
-                            .put(JSONObject().put("text", prompt))
-                            .put(
-                                JSONObject().put(
-                                    "inline_data",
-                                    JSONObject()
-                                        .put("mime_type", mimeType)
-                                        .put("data", Base64.encodeToString(imageBytes, Base64.NO_WRAP)),
-                                ),
-                            ),
-                    ),
-                ),
-            )
-            put("generationConfig", JSONObject().put("responseModalities", JSONArray().put("IMAGE").put("TEXT")))
-        }
-
-        conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
-        val code = conn.responseCode
-        val text = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.readText().orEmpty()
-        val json = runCatching { JSONObject(text) }.getOrNull()
-
-        if (code !in 200..299) {
-            val msg = json?.optJSONObject("error")?.optString("message") ?: "HTTP $code"
-            throw RuntimeException("Gemini image generation failed: ${SecretUtils.scrubSecrets(msg)}")
-        }
-
-        val parts = json?.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
-            ?: throw RuntimeException("Gemini did not return any parts.")
-
-        for (i in 0 until parts.length()) {
-            val p = parts.optJSONObject(i) ?: continue
-            val inline = p.optJSONObject("inlineData") ?: p.optJSONObject("inline_data") ?: continue
-            val b64 = inline.optString("data", "")
-            if (b64.isNotBlank()) {
-                val outMime = inline.optString("mimeType", inline.optString("mime_type", "image/png"))
-                return TwinResult(Base64.decode(b64, Base64.DEFAULT), outMime, "gemini")
+        var lastError = "Gemini image generation failed."
+        for ((idx, model) in GEMINI_MODELS.withIndex()) {
+            val url = URL("https://generativelanguage.googleapis.com/v1beta/models/${URLEncoder.encode(model, "UTF-8")}:generateContent")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 15_000
+                readTimeout = 90_000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("x-goog-api-key", apiKey)
             }
+
+            val genConfig = JSONObject().put("responseModalities", JSONArray().put("IMAGE").put("TEXT"))
+            if (supportsImageConfig(model)) {
+                genConfig.put(
+                    "imageConfig",
+                    JSONObject()
+                        .put("aspectRatio", "16:9")
+                        .put("imageSize", "2K"),
+                )
+            }
+
+            val payload = JSONObject().apply {
+                put(
+                    "contents",
+                    JSONArray().put(
+                        JSONObject().put(
+                            "parts",
+                            JSONArray()
+                                .put(JSONObject().put("text", prompt))
+                                .put(
+                                    JSONObject().put(
+                                        "inline_data",
+                                        JSONObject()
+                                            .put("mime_type", mimeType)
+                                            .put("data", Base64.encodeToString(imageBytes, Base64.NO_WRAP)),
+                                    ),
+                                ),
+                        ),
+                    ),
+                )
+                put("generationConfig", genConfig)
+            }
+
+            conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val text = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.readText().orEmpty()
+            val json = runCatching { JSONObject(text) }.getOrNull()
+
+            if (code !in 200..299) {
+                val msg = json?.optJSONObject("error")?.optString("message") ?: "HTTP $code"
+                lastError = "Gemini image generation failed ($model): ${SecretUtils.scrubSecrets(msg)}"
+                if (idx < GEMINI_MODELS.lastIndex && shouldFallback(code, msg)) {
+                    continue
+                }
+                throw RuntimeException(lastError)
+            }
+
+            val parts = json?.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
+            if (parts != null) {
+                for (i in 0 until parts.length()) {
+                    val p = parts.optJSONObject(i) ?: continue
+                    val inline = p.optJSONObject("inlineData") ?: p.optJSONObject("inline_data") ?: continue
+                    val b64 = inline.optString("data", "")
+                    if (b64.isNotBlank()) {
+                        val outMime = inline.optString("mimeType", inline.optString("mime_type", "image/png"))
+                        return TwinResult(Base64.decode(b64, Base64.DEFAULT), outMime, "gemini", model)
+                    }
+                }
+            }
+            lastError = "Gemini ($model) did not return an image."
+            if (idx < GEMINI_MODELS.lastIndex) continue
         }
-        throw RuntimeException("Gemini did not return an image.")
+        throw RuntimeException(lastError)
     }
 
     private fun generateWithOpenAi(
@@ -125,64 +165,75 @@ object AiSnowClient {
         prompt: String,
         apiKey: String,
     ): TwinResult {
-        val boundary = "----SnowWindow${UUID.randomUUID()}"
-        val url = URL("https://api.openai.com/v1/images/edits")
-        val conn = (url.openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = 15_000
-            readTimeout = 75_000
-            doOutput = true
-            setRequestProperty("Authorization", "Bearer $apiKey")
-            setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
-        }
-
         val ext = if (mimeType.contains("png")) "png" else "jpg"
-        DataOutputStream(conn.outputStream).use { out ->
-            fun field(name: String, value: String) {
+        var lastError = "OpenAI image generation failed."
+        for ((idx, model) in OPENAI_MODELS.withIndex()) {
+            val boundary = "----SnowWindow${UUID.randomUUID()}"
+            val url = URL("https://api.openai.com/v1/images/edits")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 15_000
+                readTimeout = 90_000
+                doOutput = true
+                setRequestProperty("Authorization", "Bearer $apiKey")
+                setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+            }
+
+            DataOutputStream(conn.outputStream).use { out ->
+                fun field(name: String, value: String) {
+                    out.writeBytes("--$boundary\r\n")
+                    out.writeBytes("Content-Disposition: form-data; name=\"$name\"\r\n\r\n")
+                    out.write(value.toByteArray(Charsets.UTF_8))
+                    out.writeBytes("\r\n")
+                }
+                field("model", model)
+                field("prompt", prompt)
+                field("size", "1536x1024")
+                field("quality", "high")
+
                 out.writeBytes("--$boundary\r\n")
-                out.writeBytes("Content-Disposition: form-data; name=\"$name\"\r\n\r\n")
-                out.write(value.toByteArray(Charsets.UTF_8))
-                out.writeBytes("\r\n")
+                out.writeBytes("Content-Disposition: form-data; name=\"image\"; filename=\"snapshot.$ext\"\r\n")
+                out.writeBytes("Content-Type: $mimeType\r\n\r\n")
+                out.write(imageBytes)
+                out.writeBytes("\r\n--$boundary--\r\n")
             }
-            field("model", "gpt-image-1")
-            field("prompt", prompt)
-            field("size", "1536x1024")
 
-            out.writeBytes("--$boundary\r\n")
-            out.writeBytes("Content-Disposition: form-data; name=\"image\"; filename=\"snapshot.$ext\"\r\n")
-            out.writeBytes("Content-Type: $mimeType\r\n\r\n")
-            out.write(imageBytes)
-            out.writeBytes("\r\n--$boundary--\r\n")
-        }
+            val code = conn.responseCode
+            val text = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.readText().orEmpty()
+            val json = runCatching { JSONObject(text) }.getOrNull()
 
-        val code = conn.responseCode
-        val text = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.readText().orEmpty()
-        val json = runCatching { JSONObject(text) }.getOrNull()
-
-        if (code !in 200..299) {
-            val msg = json?.optJSONObject("error")?.optString("message") ?: "HTTP $code"
-            throw RuntimeException("OpenAI image generation failed: ${SecretUtils.scrubSecrets(msg)}")
-        }
-
-        val first = json?.optJSONArray("data")?.optJSONObject(0)
-            ?: throw RuntimeException("OpenAI did not return an image.")
-        val b64 = first.optString("b64_json", "")
-        if (b64.isNotBlank()) {
-            return TwinResult(Base64.decode(b64, Base64.DEFAULT), "image/png", "openai")
-        }
-        val imgUrl = first.optString("url", "")
-        if (imgUrl.isNotBlank()) {
-            val imgConn = (URL(imgUrl).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 10_000
-                readTimeout = 20_000
+            if (code !in 200..299) {
+                val msg = json?.optJSONObject("error")?.optString("message") ?: "HTTP $code"
+                lastError = "OpenAI image generation failed ($model): ${SecretUtils.scrubSecrets(msg)}"
+                if (idx < OPENAI_MODELS.lastIndex && shouldFallback(code, msg)) {
+                    continue
+                }
+                throw RuntimeException(lastError)
             }
-            val bytes = imgConn.inputStream.use { input ->
-                val baos = ByteArrayOutputStream()
-                input.copyTo(baos)
-                baos.toByteArray()
+
+            val first = json?.optJSONArray("data")?.optJSONObject(0)
+            if (first != null) {
+                val b64 = first.optString("b64_json", "")
+                if (b64.isNotBlank()) {
+                    return TwinResult(Base64.decode(b64, Base64.DEFAULT), "image/png", "openai", model)
+                }
+                val imgUrl = first.optString("url", "")
+                if (imgUrl.isNotBlank()) {
+                    val imgConn = (URL(imgUrl).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 10_000
+                        readTimeout = 20_000
+                    }
+                    val bytes = imgConn.inputStream.use { input ->
+                        val baos = ByteArrayOutputStream()
+                        input.copyTo(baos)
+                        baos.toByteArray()
+                    }
+                    return TwinResult(bytes, imgConn.contentType ?: "image/png", "openai", model)
+                }
             }
-            return TwinResult(bytes, imgConn.contentType ?: "image/png", "openai")
+            lastError = "OpenAI ($model) response had no image payload."
+            if (idx < OPENAI_MODELS.lastIndex) continue
         }
-        throw RuntimeException("OpenAI response had no image payload.")
+        throw RuntimeException(lastError)
     }
 }

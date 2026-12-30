@@ -1059,10 +1059,11 @@ function wireEvents() {
         engineMode: 'twin',
         nightMode: 'auto',
       }, { immediate: true });
+      const modelTag = data.model ? ` (${data.model})` : '';
       feedback.className = 'callout is-ok';
       feedback.textContent = data.savedToVault
-        ? `${resolvedSlot === 'night' ? 'Night' : 'Day'} Snow Twin created & synced live! Key saved encrypted locally (0600).`
-        : `${resolvedSlot === 'night' ? 'Night' : 'Day'} Snow Twin created & synced live! Key discarded from memory.`;
+        ? `${resolvedSlot === 'night' ? 'Night' : 'Day'} Snow Twin created & synced live!${modelTag} Key saved encrypted locally (0600).`
+        : `${resolvedSlot === 'night' ? 'Night' : 'Day'} Snow Twin created & synced live!${modelTag} Key discarded from memory.`;
       $('wizardDoneRow').classList.remove('hidden');
     } catch (err) {
       feedback.className = 'callout is-warn';

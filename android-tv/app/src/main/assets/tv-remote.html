@@ -243,7 +243,7 @@
         <input id="autoCaptureChk" type="checkbox" />
         <span>
           <strong>Auto-capture missing Day/Night twin</strong><br />
-          <span style="color:var(--muted);">If a key is saved on TV, automatically captures whichever slot (Day or Night) is still missing after 5 min of steady lighting. Hard cap: max 2 images total (~4¢ each), then stops forever.</span>
+          <span style="color:var(--muted);">If a key is saved on TV, automatically captures whichever slot (Day or Night) is still missing after 5 min of steady lighting. Hard cap: max 2 images total (~5¢ each), then stops forever.</span>
         </span>
       </label>
       <div class="callout" id="autoCaptureStatus">Day: Not generated · Night: Not generated (0/2 auto calls used)</div>
@@ -268,7 +268,7 @@ const PRESETS = [
   { id: 'buildup', label: 'Blizzard Buildup', patch: { preset: 'buildup', groundSnow: 0.02, snowfall: 0.78, wind: 0.48, flakeSize: 0.60, haze: 0.42, frost: 0.18, autoBuildup: true } },
   { id: 'morning', label: 'Morning After', patch: { preset: 'morning', groundSnow: 1.0, snowfall: 0.12, wind: 0.02, flakeSize: 0.36, haze: 0.20, frost: 0.38, autoBuildup: false } },
 ];
-const PROMPT = "Exact pixel-aligned winter transformation of the attached photo from the identical camera angle, lens, and object positions. Cover the ground, lawn, walkway, deck railing tops, fence top edge, roofs, and tree branches in cozy, natural, softly drifted white snow with cool slate-blue shadows. Keep every structure, window, tree trunk, and object in its exact original pixel position. Soft overcast winter daylight. Do NOT draw falling snowflakes in the air, no text, no timestamps, no watermarks.";
+const PROMPT = "Exact pixel-aligned winter transformation of the attached photo from the identical camera angle, lens, and object positions. Heavily blanket every visible house roof, pitched roofline, gable, eaves, porch roof, chimney cap, window ledge/sill, shed roof, fence top, deck railing, lawn, and walkway in cozy, thick, softly drifted white snow with cool slate-blue shadows. Load every tree canopy, evergreen bough, shrub, hedge, and tree branch with generous clings of natural white snow. Keep every structure, window, tree trunk, and object in its exact original pixel position. Soft overcast winter daylight. Do NOT draw falling snowflakes in the air, no text, no timestamps, no watermarks.";
 
 const $ = (id) => document.getElementById(id);
 const urlPin = new URLSearchParams(location.search).get('pin') || '';
@@ -584,7 +584,7 @@ $('genTwinBtn').onclick = async () => {
     previewSlot = resolved;
     if (res.twinStatus) renderTwinStatus(res.twinStatus, true);
     msg.className = 'callout ok';
-    msg.textContent = (resolved === 'night' ? 'Night' : 'Day') + ' Snow Twin live on TV! ' + (res.savedToVault ? 'Key saved encrypted.' : 'Key discarded.');
+    msg.textContent = (resolved === 'night' ? 'Night' : 'Day') + ' Snow Twin live on TV!' + (res.model ? ' (' + res.model + ')' : '') + ' ' + (res.savedToVault ? 'Key saved encrypted.' : 'Key discarded.');
     refreshAll();
   } catch (e) {
     msg.className = 'callout warn'; msg.textContent = e.message;

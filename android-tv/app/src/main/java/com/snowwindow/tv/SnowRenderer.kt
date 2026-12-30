@@ -806,18 +806,18 @@ void main() {
         vec3 nightTwin = u_hasNightTwin == 1 ? texture(u_snowTwinNight, twinUv).rgb : nightFallback;
         vec3 twinRaw = mix(dayTwin, nightTwin, u_nightBlend);
 
-        float ratio = clamp(max(0.04, luma(liveAvg)) / max(0.04, luma(baseAvg)), 0.30, 1.65);
+        float ratio = clamp(max(0.04, luma(liveAvg)) / max(0.04, luma(baseAvg)), mix(0.35, 0.65, u_nightBlend), 1.65);
         vec3 relTint = clamp((liveAvg + 0.08) / (baseAvg + 0.08), 0.65, 1.45);
         float adapt = u_lightingAdapt * (1.0 - u_nightBlend * (u_hasNightTwin == 1 ? 0.65 : 0.0));
         float lumRatio = mix(1.0, ratio, adapt);
         vec3 adapted = clamp(twinRaw * mix(vec3(lumRatio), relTint * 0.98, adapt * 0.45), 0.0, 1.0);
 
-        float diff = clamp((luma(twinRaw) - luma(texture(u_baseSnap, twinUv).rgb)) * 1.4, -0.1, 0.8);
-        float thr = clamp(0.68 - diff * 0.55 - (drift - 0.5) * 0.36 - (1.0 - uv.y) * 0.16, 0.02, 0.98);
+        float diff = clamp((luma(twinRaw) - luma(texture(u_baseSnap, twinUv).rgb)) * mix(1.4, 2.2, u_nightBlend), -0.1, 0.8);
+        float thr = clamp(0.60 - diff * 0.55 - (drift - 0.5) * 0.32 - (1.0 - uv.y) * 0.07, 0.02, 0.98);
         float accum = 0.0;
         if (u_groundSnow > 0.002) {
             accum = smoothstep(thr - 0.19, thr + 0.19, u_groundSnow * 1.24 - 0.08);
-            accum = mix(accum, smoothstep(0.0, 0.15, u_groundSnow), smoothstep(0.82, 1.0, u_groundSnow));
+            accum = mix(accum, smoothstep(0.0, 0.15, u_groundSnow), smoothstep(0.68, 0.85, u_groundSnow));
         }
         accum *= (1.0 - motion * 0.92);
         float brightDay = smoothstep(0.28, 0.58, luma(liveAvg));

@@ -179,7 +179,7 @@ void main() {
 
     float liveLum = max(0.04, luma(liveAvg));
     float baseLum = max(0.04, luma(baseAvg));
-    float ratio = clamp(liveLum / baseLum, 0.30, 1.65);
+    float ratio = clamp(liveLum / baseLum, mix(0.35, 0.65, u_nightBlend), 1.65);
 
     vec3 relTint = clamp((liveAvg + 0.08) / (baseAvg + 0.08), 0.65, 1.45);
     // Reduce darkening multiplication when explicitly showing the artistic Night Twin over a bright daytime demo feed
@@ -189,15 +189,15 @@ void main() {
     adaptedTwin = clamp(adaptedTwin, 0.0, 1.0);
 
     // Organic accumulation order using active twin brightness delta so bare ground transitions cleanly
-    float twinLumDiff = clamp((luma(twinRaw) - luma(texture(u_baseSnap, twinUv).rgb)) * 1.4, -0.1, 0.8);
-    float threshold = clamp(0.68 - twinLumDiff * 0.55 - (driftNoise - 0.5) * 0.36 - (1.0 - safeUv.y) * 0.16, 0.02, 0.98);
+    float twinLumDiff = clamp((luma(twinRaw) - luma(texture(u_baseSnap, twinUv).rgb)) * mix(1.4, 2.2, u_nightBlend), -0.1, 0.8);
+    float threshold = clamp(0.60 - twinLumDiff * 0.55 - (driftNoise - 0.5) * 0.32 - (1.0 - safeUv.y) * 0.07, 0.02, 0.98);
 
     float accum = 0.0;
     if (u_groundSnow > 0.002) {
       float edgeSoft = 0.19;
       float mapped = u_groundSnow * 1.24 - 0.08;
       accum = smoothstep(threshold - edgeSoft, threshold + edgeSoft, mapped);
-      accum = mix(accum, smoothstep(0.0, 0.15, u_groundSnow), smoothstep(0.82, 1.0, u_groundSnow));
+      accum = mix(accum, smoothstep(0.0, 0.15, u_groundSnow), smoothstep(0.68, 0.85, u_groundSnow));
     }
 
     accum = clamp(accum + forceSnow * smoothstep(0.02, 0.4, u_groundSnow + 0.35), 0.0, 1.0);
