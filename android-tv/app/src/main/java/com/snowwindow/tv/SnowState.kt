@@ -36,7 +36,7 @@ data class SnowState(
     val eveningStart: Int = EveningPlan.DEFAULT_DUSK,   // minute of the day, or DEFAULT_DUSK
     val bedtime: Int = EveningPlan.DEFAULT_BEDTIME,     // minute of the day
     val eveningPausedUntil: Long = 0L,                  // a scene picked by hand stays until then
-    val eveningLook: SnowLook = SnowPresets.COZY_LOOK,  // the full snow the evening builds up to
+    val eveningLook: SnowLook = SnowPresets.COZY_LOOK,  // the full snow the evening is built around
 ) {
     val look: SnowLook get() = SnowLook(groundSnow, snowfall, wind, flakeSize, haze, frost)
 
@@ -59,16 +59,16 @@ data class SnowState(
 
     /** A scene or slider chosen by hand wins until the next evening begins. */
     fun pickedByHand(nowMs: Long, zone: TimeZone = TimeZone.getDefault()): SnowState =
-        if (!evening) this else copy(eveningPausedUntil = EveningPlan.nextClearing(nowMs, eveningStart, bedtime, zone))
+        if (!evening) this else copy(eveningPausedUntil = EveningPlan.nextEvening(nowMs, eveningStart, bedtime, zone))
 
-    /** Setup ends on the full look, whatever the hour, and the evening takes over from the next dusk. */
-    fun finishSetup(nowMs: Long, zone: TimeZone = TimeZone.getDefault()): SnowState =
-        withLook(eveningLook).copy(
-            setupDone = true,
-            preset = if (eveningLook == SnowPresets.COZY_LOOK) "cozy" else "custom",
-            autoBuildup = false,
-            autoBuildupStartedAt = 0L,
-        ).pickedByHand(nowMs, zone)
+    /** Setup ends on the full look, and the evening runs from there. */
+    fun finishSetup(): SnowState = withLook(eveningLook).copy(
+        setupDone = true,
+        preset = if (eveningLook == SnowPresets.COZY_LOOK) "cozy" else "custom",
+        autoBuildup = false,
+        autoBuildupStartedAt = 0L,
+        eveningPausedUntil = 0L,
+    )
 
     /** For the phone: what the evening is doing, in facts it can put into words. */
     fun eveningJson(nowMs: Long, zone: TimeZone = TimeZone.getDefault()): JSONObject {
@@ -233,7 +233,7 @@ data class SnowState(
                 )
             }
             if (schemaVersion < 3) {
-                // A TV already in use skips setup, and its evening builds up to the look its owners chose
+                // A TV already in use skips setup, and its evening is built around the look its owners chose
                 s = s.copy(
                     setupDone = hasCustomTwin || hasCamera,
                     eveningLook = if (!s.autoBuildup && s.groundSnow >= 0.7f) s.look else SnowPresets.COZY_LOOK,

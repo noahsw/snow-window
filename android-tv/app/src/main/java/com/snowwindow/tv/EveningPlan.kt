@@ -42,8 +42,8 @@ data class SnowLook(
 }
 
 /**
- * The evening that runs itself: flurries at dusk, snow building through dinner, the full look held, then a still
- * white yard from bedtime. The day shows the full look, and the yard clears in the hour before the next dusk.
+ * The evening that runs itself. The yard is white at every hour; only the falling snow changes. Flurries at dusk pick
+ * up to the full look, ease off, and are nearly still from bedtime until morning. The day shows the full look.
  *
  * It depends only on the clock, so a TV switched on at any hour joins the evening at the right point.
  */
@@ -51,18 +51,15 @@ object EveningPlan {
     const val MINUTES_PER_DAY = 1440
     const val DEFAULT_BEDTIME = 22 * 60 + 30
     const val DEFAULT_DUSK = -1
-    const val MELT_MINUTES = 60
+    const val LEAD_IN_MINUTES = 30
     private const val MIN_EVENING_MINUTES = 120
     private const val MORNING = 7 * 60
     private const val MORNING_FADE_MINUTES = 30
 
     // Share of the evening at which each part ends
-    private const val FLURRIES_END = 0.06f
-    private const val FULL_AT = 0.66f
-    private const val EASE_FROM = 0.90f
-
-    /** Flurries over a bare yard. */
-    val DUSK_LOOK = SnowLook(groundSnow = 0f, snowfall = 0.28f, wind = 0.12f, flakeSize = 0.42f, haze = 0.16f, frost = 0.08f)
+    private const val FLURRIES_END = 0.10f
+    private const val FULL_AT = 0.50f
+    private const val EASE_FROM = 0.75f
 
     data class Moment(val phase: String, val look: SnowLook)
     data class Times(val start: Int, val bedtime: Int) {
@@ -96,27 +93,28 @@ object EveningPlan {
             val saving = cal.get(Calendar.DST_OFFSET) / 60_000
             sunsetMinute(cal.get(Calendar.DAY_OF_YEAR), southern, saving)
         }
-        // A late summer dusk or an early bedtime still leaves the snow time to build
+        // A late summer dusk or an early bedtime still leaves the evening room to unfold
         val length = mod(bedtime - start)
         val tooShort = length < MIN_EVENING_MINUTES || length > MINUTES_PER_DAY - 6 * 60
         return Times(if (tooShort) mod(bedtime - MIN_EVENING_MINUTES) else start, bedtime)
     }
 
     fun at(minuteOfDay: Float, times: Times, full: SnowLook): Moment {
-        val still = full.copy(snowfall = minOf(full.snowfall, 0.12f), wind = full.wind.coerceIn(-0.02f, 0.02f))
+        val still = full.falling(snowfall = 0.12f, wind = 0.02f)
+        val flurries = full.falling(snowfall = 0.28f, wind = 0.12f)
         val since = Math.floorMod((minuteOfDay * 60).toInt() - times.start * 60, MINUTES_PER_DAY * 60) / 60f
         val p = since / times.length
         if (p < 1f) {
             return when {
-                p < FLURRIES_END -> Moment("flurries", DUSK_LOOK)
-                p < FULL_AT -> Moment("building", building(full, (p - FLURRIES_END) / (FULL_AT - FLURRIES_END)))
+                p < FLURRIES_END -> Moment("flurries", flurries)
+                p < FULL_AT -> Moment("building", flurries.towards(full, (p - FLURRIES_END) / (FULL_AT - FLURRIES_END)))
                 p < EASE_FROM -> Moment("full", full)
                 else -> Moment("easing", full.towards(still, (p - EASE_FROM) / (1f - EASE_FROM)))
             }
         }
         val untilDusk = MINUTES_PER_DAY - since
-        if (untilDusk <= MELT_MINUTES) {
-            return Moment("clearing", full.towards(DUSK_LOOK, 1f - untilDusk / MELT_MINUTES))
+        if (untilDusk <= LEAD_IN_MINUTES) {
+            return Moment("day", full.towards(flurries, 1f - untilDusk / LEAD_IN_MINUTES))
         }
         // Quiet from bedtime until morning, then the full look for the day
         val sinceBed = since - times.length
@@ -129,14 +127,14 @@ object EveningPlan {
         }
     }
 
-    /** The ground whitens quickly at first: after dark, a thin cover barely shows and the yard would look bare for hours. */
-    private fun building(full: SnowLook, t: Float): SnowLook =
-        DUSK_LOOK.towards(full, t).copy(groundSnow = full.groundSnow * (1f - (1f - t) * (1f - t)))
+    /** The same scene with no more than this much falling snow and wind. */
+    private fun SnowLook.falling(snowfall: Float, wind: Float): SnowLook =
+        copy(snowfall = minOf(this.snowfall, snowfall), wind = this.wind.coerceIn(-wind, wind))
 
-    /** When a scene picked by hand gives way to the evening again: the next time the yard would start to clear. */
-    fun nextClearing(nowMs: Long, startSetting: Int, bedtime: Int, zone: TimeZone = TimeZone.getDefault()): Long {
+    /** When a scene picked by hand gives way to the evening again: just before the next dusk. */
+    fun nextEvening(nowMs: Long, startSetting: Int, bedtime: Int, zone: TimeZone = TimeZone.getDefault()): Long {
         val cal = calendar(nowMs, zone)
-        val wait = mod(times(cal, startSetting, bedtime).start - MELT_MINUTES - cal.minuteOfDay())
+        val wait = mod(times(cal, startSetting, bedtime).start - LEAD_IN_MINUTES - cal.minuteOfDay())
         return nowMs + (if (wait == 0) MINUTES_PER_DAY else wait) * 60_000L
     }
 

@@ -38,12 +38,12 @@ Built specifically for **Sony Bravia 4K UR2** (Android TV 9 / API 28) and **Sony
 
 ### An Evening That Runs Itself
 
-Once set up, there is nothing to operate. Flurries start at dusk, snow builds through the evening, and the yard is white well before bedtime, when the snowfall eases to a still night. The day shows the full snowy look, and the yard clears in the hour before the next dusk.
+Once set up, there is nothing to operate. The yard is white at every hour, and only the falling snow changes: flurries at dusk, steady snow through the evening, and a quiet night from bedtime. The day shows the full look.
 
 - It follows the clock, so a TV switched on at 8 PM joins the evening where it should be.
 - Dusk is estimated from the date and time zone, usually to within about half an hour. No location is used. You can set the start time under **Advanced → Evening and light**.
 - Picking a scene or moving a slider holds that look until the next evening begins. **Evening** on the TV, or **Go back to the evening now** on the phone, resumes it.
-- The full look is your own. Tune it under **Advanced → Fine tuning**, then tap **Use this as the evening's full snow**.
+- The full look is your own. Tune it under **Advanced → Fine tuning**, then tap **Make this my everyday look**.
 
 ### TV Remote
 - **Left / Right:** Pick another scene
