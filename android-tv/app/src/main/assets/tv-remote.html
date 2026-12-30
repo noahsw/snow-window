@@ -503,7 +503,7 @@ function connectCamera(details) {
 const chooseError = (e) => { show('chooseMsg', true); $('chooseMsg').textContent = e.message; };
 $('chooseCamera').onclick = () => goto('camera');
 $('chooseSavedCamera').onclick = async () => {
-  try { cam = await api('/api/camera/connect', { method: 'POST', body: { reconnect: true } }); await finishSetup(); } catch (e) { chooseError(e); }
+  try { onCamera(await api('/api/camera/connect', { method: 'POST', body: { reconnect: true } })); await finishSetup(); } catch (e) { chooseError(e); }
 };
 
 /* A photo is cropped to the shape of the TV here, so the phone shows exactly what the TV will */

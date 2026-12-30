@@ -66,37 +66,65 @@ class CameraFinder(
     private class AnsweredThenFailed(cause: IOException) : IOException(cause)
 
     private fun ask(c: CameraConfig): Reply {
-        val plain = c.copy(username = "", password = "")
-        val url = plain.buildRtspUrl(low = false)
-        var response = describe(c, url, null, 1)
-        if (response.code == 401) {
-            val challenge = challengeIn(response)
-            if (c.username.isBlank() || challenge == null) return Reply.LoginRefused
-            response = describe(c, url, authorization(challenge, c, url), 2)
-        }
-        return when {
-            response.code == 401 -> Reply.LoginRefused
-            response.code == 200 && Regex("^m=video ", RegexOption.MULTILINE).containsMatchIn(response.body) -> Reply.Video
-            else -> Reply.NoVideo
+        val url = c.copy(username = "", password = "").buildRtspUrl(low = false)
+        var line = Line(c)
+        try {
+            var response = line.describe(url, null)
+            if (response.code == 401) {
+                val challenge = challengeIn(response)
+                if (c.username.isBlank() || challenge == null) return Reply.LoginRefused
+                val login = authorization(challenge, c, url)
+                response = try {
+                    // Many cameras accept the answer only on the connection that asked for it
+                    line.describe(url, login)
+                } catch (_: AnsweredThenFailed) {
+                    line.close()
+                    line = Line(c)
+                    line.describe(url, login)
+                }
+            }
+            return when {
+                response.code == 401 -> Reply.LoginRefused
+                response.code == 200 && Regex("^m=video ", RegexOption.MULTILINE).containsMatchIn(response.body) -> Reply.Video
+                else -> Reply.NoVideo
+            }
+        } finally {
+            line.close()
         }
     }
 
-    private fun describe(c: CameraConfig, url: String, authorization: String?, cseq: Int): Response =
-        Socket().use { socket ->
-            socket.connect(InetSocketAddress(c.host.removeSurrounding("[", "]"), c.port), timeoutMs)
-            socket.soTimeout = timeoutMs
+    private inner class Line(c: CameraConfig) {
+        private val socket = Socket()
+        private val input: BufferedInputStream
+        private var cseq = 0
+
+        init {
             try {
-                val request = buildString {
-                    append("DESCRIBE $url RTSP/1.0\r\nCSeq: $cseq\r\nAccept: application/sdp\r\nUser-Agent: SnowWindow\r\n")
-                    if (authorization != null) append("Authorization: $authorization\r\n")
-                    append("\r\n")
-                }
-                socket.getOutputStream().apply { write(request.toByteArray()); flush() }
-                read(BufferedInputStream(socket.getInputStream()))
+                socket.connect(InetSocketAddress(c.host.removeSurrounding("[", "]"), c.port), timeoutMs)
+                socket.soTimeout = timeoutMs
+                input = BufferedInputStream(socket.getInputStream())
             } catch (e: IOException) {
-                throw AnsweredThenFailed(e)
+                close()
+                throw e
             }
         }
+
+        fun describe(url: String, authorization: String?): Response = try {
+            val request = buildString {
+                append("DESCRIBE $url RTSP/1.0\r\nCSeq: ${++cseq}\r\nAccept: application/sdp\r\nUser-Agent: SnowWindow\r\n")
+                if (authorization != null) append("Authorization: $authorization\r\n")
+                append("\r\n")
+            }
+            socket.getOutputStream().apply { write(request.toByteArray()); flush() }
+            read(input)
+        } catch (e: IOException) {
+            throw AnsweredThenFailed(e)
+        }
+
+        fun close() {
+            try { socket.close() } catch (_: IOException) {}
+        }
+    }
 
     private fun read(input: BufferedInputStream): Response {
         val status = line(input).split(' ', limit = 3)

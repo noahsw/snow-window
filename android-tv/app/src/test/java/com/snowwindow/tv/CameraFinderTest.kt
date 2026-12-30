@@ -18,32 +18,45 @@ class CameraFinderTest {
 
     @After fun stop() = server.close()
 
-    /** A small camera: [video] is its only path, behind [auth] ("Digest", "Basic" or null) for yard / s3cret. */
-    private fun camera(video: String, auth: String? = null, sdp: String = "v=0\r\nm=video 0 RTP/AVP 96\r\n") {
+    /**
+     * A small camera: [video] is its only path, behind [auth] ("Digest", "Basic" or null) for yard / s3cret. Like real
+     * ones, it accepts a digest answer only on the connection that asked. [hangsUp] closes after every reply instead.
+     */
+    private fun camera(video: String, auth: String? = null, sdp: String = "v=0\r\nm=video 0 RTP/AVP 96\r\n", hangsUp: Boolean = false) {
         thread(isDaemon = true) {
+            var connection = 0
             while (true) {
                 val s = try { server.accept() } catch (_: Exception) { return@thread }
-                s.use {
-                    val lines = generateSequence(it.getInputStream().bufferedReader()::readLine).takeWhile { l -> l.isNotEmpty() }.toList()
-                    val url = lines[0].split(' ')[1]
-                    requests += url.substringAfter("127.0.0.1:${server.localPort}/")
-                    val login = lines.firstOrNull { l -> l.startsWith("Authorization: ") }?.substringAfter(": ")
-                    val good = when (auth) {
-                        null -> true
-                        "Basic" -> login == "Basic " + java.util.Base64.getEncoder().encodeToString("yard:s3cret".toByteArray())
-                        else -> login != null && "response=\"${md5("${md5("yard:cam:s3cret")}:n0nce:${md5("DESCRIBE:$url")}")}\"" in login
-                    }
-                    val reply = when {
-                        !good && auth == "Digest" ->
-                            "RTSP/1.0 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"cam\"\r\nWWW-Authenticate: Digest realm=\"cam\", nonce=\"n0nce\"\r\n\r\n"
-                        !good -> "RTSP/1.0 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"cam\"\r\n\r\n"
-                        requests.last() == video -> "RTSP/1.0 200 OK\r\nContent-Length: ${sdp.length}\r\n\r\n$sdp"
-                        else -> "RTSP/1.0 404 Not Found\r\n\r\n"
-                    }
-                    it.getOutputStream().write(reply.toByteArray())
-                }
+                val nonce = if (hangsUp) "n0nce" else "n0nce${connection++}"
+                try {
+                    s.use { serve(it, video, auth, sdp, nonce, hangsUp) }
+                } catch (_: java.io.IOException) {}
             }
         }
+    }
+
+    private fun serve(s: java.net.Socket, video: String, auth: String?, sdp: String, nonce: String, hangsUp: Boolean) {
+        val input = s.getInputStream().bufferedReader()
+        do {
+            val lines = generateSequence(input::readLine).takeWhile { it.isNotEmpty() }.toList()
+            if (lines.isEmpty()) return
+            val url = lines[0].split(' ')[1]
+            requests += url.substringAfter("127.0.0.1:${server.localPort}/")
+            val login = lines.firstOrNull { it.startsWith("Authorization: ") }?.substringAfter(": ")
+            val good = when (auth) {
+                null -> true
+                "Basic" -> login == "Basic " + java.util.Base64.getEncoder().encodeToString("yard:s3cret".toByteArray())
+                else -> login != null && "response=\"${md5("${md5("yard:cam:s3cret")}:$nonce:${md5("DESCRIBE:$url")}")}\"" in login
+            }
+            val reply = when {
+                !good && auth == "Digest" ->
+                    "RTSP/1.0 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"cam\"\r\nWWW-Authenticate: Digest realm=\"cam\", nonce=\"$nonce\"\r\n\r\n"
+                !good -> "RTSP/1.0 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"cam\"\r\n\r\n"
+                requests.last() == video -> "RTSP/1.0 200 OK\r\nContent-Length: ${sdp.length}\r\n\r\n$sdp"
+                else -> "RTSP/1.0 404 Not Found\r\n\r\n"
+            }
+            s.getOutputStream().write(reply.toByteArray())
+        } while (!hangsUp)
     }
 
     private fun md5(s: String) = MessageDigest.getInstance("MD5").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
@@ -60,6 +73,12 @@ class CameraFinderTest {
         val found = connect(body(user = "yard", password = "s3cret"))
         assertEquals("cam/realmonitor?channel=1&subtype=0", found.path)
         assertEquals(server.localPort, found.port)
+    }
+
+    @Test
+    fun logsInToCamerasThatHangUpAfterEveryReply() {
+        camera("live0", auth = "Digest", hangsUp = true)
+        assertEquals("live0", connect(body(user = "yard", password = "s3cret")).path)
     }
 
     @Test
