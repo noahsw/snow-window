@@ -1,0 +1,49 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+    <!-- Alpine Glasshouse dark slate backdrop -->
+    <path
+        android:fillColor="#0D1117"
+        android:pathData="M0,0h320v180h-320z" />
+    <!-- Subtle winter horizon glow -->
+    <path
+        android:fillColor="#1A2433"
+        android:pathData="M0,104 Q80,86 160,96 T320,90 L320,180 L0,180 Z" />
+    <!-- Crisp drifted snow ridge -->
+    <path
+        android:fillColor="#263345"
+        android:pathData="M0,126 Q95,112 185,128 T320,118 L320,180 L0,180 Z" />
+    <!-- Subtle frosted inner hairline -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#33F3F6FA"
+        android:strokeWidth="1.5"
+        android:pathData="M14,14h292v152h-292z" />
+    <!-- Snowflake emblem -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#F3F6FA"
+        android:strokeWidth="4.5"
+        android:strokeLineCap="round"
+        android:pathData="M160,36 L160,110 M123,73 L197,73 M134,47 L186,99 M186,47 L134,99" />
+    <!-- Accent hearth amber diamond center -->
+    <path
+        android:fillColor="#E2A45B"
+        android:pathData="M160,64 L169,73 L160,82 L151,73 Z" />
+    <!-- Subtle drifting snow dots -->
+    <path android:fillColor="#99F3F6FA" android:pathData="M56,42m-3,0a3,3 0 1,0 6,0a3,3 0 1,0 -6,0" />
+    <path android:fillColor="#66F3F6FA" android:pathData="M94,66m-2,0a2,2 0 1,0 4,0a2,2 0 1,0 -4,0" />
+    <path android:fillColor="#88F3F6FA" android:pathData="M236,48m-2.5,0a2.5,2.5 0 1,0 5,0a2.5,2.5 0 1,0 -5,0" />
+    <path android:fillColor="#55F3F6FA" android:pathData="M268,86m-2,0a2,2 0 1,0 4,0a2,2 0 1,0 -4,0" />
+    <path android:fillColor="#66F3F6FA" android:pathData="M48,108m-2,0a2,2 0 1,0 4,0a2,2 0 1,0 -4,0" />
+    <path android:fillColor="#77F3F6FA" android:pathData="M214,132m-2,0a2,2 0 1,0 4,0a2,2 0 1,0 -4,0" />
+    <!-- Minimalist crisp geometric wordmark bar underneath -->
+    <path
+        android:fillColor="#E2A45B"
+        android:pathData="M128,136 h64 v2.5 h-64 z" />
+    <path
+        android:fillColor="#D9E2EC"
+        android:pathData="M108,148 h104 v2 h-104 z" />
+</vector>

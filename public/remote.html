@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Snow Window — Couch Remote</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230D1117'/%3E%3Cpath d='M16 5v22M5 16h22M8.2 8.2l15.6 15.6M23.8 8.2L8.2 23.8' stroke='%23F3F6FA' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/css/remote.css" />
+</head>
+<body>
+  <main class="remote-shell">
+    <header class="remote-header">
+      <div>
+        <h1 class="remote-title">Snow Window</h1>
+        <div class="remote-sub">Living Room Remote</div>
+      </div>
+      <div class="conn-badge">
+        <span class="conn-dot" id="connDot"></span>
+        <span id="connText">Connecting</span>
+      </div>
+    </header>
+
+    <section class="card">
+      <div class="card-label">Atmosphere</div>
+      <div class="preset-grid" id="remotePresets"></div>
+      <button class="gust-btn" id="remoteGustBtn" type="button">Send Wind Gust</button>
+    </section>
+
+    <section class="card">
+      <div class="card-label">Fine Tuning</div>
+
+      <div class="slider-row">
+        <div class="slider-head"><span>Ground Snow</span><span class="slider-val" id="rValGround">78%</span></div>
+        <input id="rGroundSnow" type="range" min="0" max="1" step="0.01" value="0.78" />
+      </div>
+
+      <div class="slider-row">
+        <div class="slider-head"><span>Falling Snow</span><span class="slider-val" id="rValFall">62%</span></div>
+        <input id="rSnowfall" type="range" min="0" max="1" step="0.01" value="0.62" />
+      </div>
+
+      <div class="slider-row">
+        <div class="slider-head"><span>Wind</span><span class="slider-val" id="rValWind">+32%</span></div>
+        <input id="rWind" type="range" min="-1" max="1" step="0.02" value="0.32" />
+      </div>
+
+      <div class="slider-row">
+        <div class="slider-head"><span>Window Frost</span><span class="slider-val" id="rValFrost">28%</span></div>
+        <input id="rFrost" type="range" min="0" max="1" step="0.01" value="0.28" />
+      </div>
+
+      <div class="slider-row">
+        <div class="slider-head"><span>Winter Haze</span><span class="slider-val" id="rValHaze">34%</span></div>
+        <input id="rHaze" type="range" min="0" max="1" step="0.01" value="0.34" />
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-label">Display &amp; Sound</div>
+      <div class="toggle-grid">
+        <button class="toggle-btn" id="rBuildupBtn" type="button">Buildup Off</button>
+        <button class="toggle-btn" id="rSplitBtn" type="button">Before / After</button>
+      </div>
+      <div class="toggle-grid">
+        <button class="toggle-btn" id="rAudioBtn" type="button">Sound Off</button>
+        <button class="toggle-btn" id="rEngineBtn" type="button">AI Snow Twin</button>
+      </div>
+
+      <div class="slider-row">
+        <div class="slider-head"><span>Wind Volume</span><span class="slider-val" id="rValWindVol">55%</span></div>
+        <input id="rWindVol" type="range" min="0" max="1" step="0.01" value="0.55" />
+      </div>
+
+      <div class="slider-row">
+        <div class="slider-head"><span>Fireplace Volume</span><span class="slider-val" id="rValFireVol">35%</span></div>
+        <input id="rFireVol" type="range" min="0" max="1" step="0.01" value="0.35" />
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="/js/remote.js"></script>
+</body>
+</html>

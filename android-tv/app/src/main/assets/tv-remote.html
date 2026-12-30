@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>Snow Window TV — Setup &amp; Remote</title>
+<style>
+  :root {
+    --bg: #0D1117;
+    --surface: rgba(255,255,255,0.055);
+    --surface-hi: rgba(255,255,255,0.12);
+    --border: rgba(255,255,255,0.11);
+    --ink: #F3F6FA;
+    --muted: #9AA9BA;
+    --amber: #E2A45B;
+    --amber-ink: #17120B;
+    --ok: #68C895;
+    --warn: #E8B86D;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; padding: 0; min-height: 100%;
+    background: radial-gradient(circle at top center, #182332 0%, #0D1117 65%);
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-size: 14px;
+  }
+  .shell { max-width: 460px; margin: 0 auto; padding: 18px 16px 40px; display: flex; flex-direction: column; gap: 16px; }
+  header { display: flex; align-items: center; justify-content: space-between; }
+  h1 { margin: 0; font-family: Georgia, serif; font-weight: 400; font-size: 28px; line-height: 1; }
+  .sub { font-size: 12px; color: var(--muted); margin-top: 4px; }
+  .badge { padding: 5px 10px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); font-size: 11px; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
+  .dot { width: 7px; height: 7px; border-radius: 999px; background: var(--ok); }
+  .dot.warn { background: var(--warn); }
+  .tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; padding: 4px; border-radius: 13px; background: rgba(255,255,255,0.04); border: 1px solid var(--border); }
+  .tab { appearance: none; border: none; background: transparent; color: var(--muted); padding: 9px 6px; border-radius: 9px; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+  .tab.active { background: var(--surface-hi); color: var(--ink); }
+  .pane { display: none; flex-direction: column; gap: 14px; }
+  .pane.active { display: flex; }
+  .card { padding: 15px; border-radius: 16px; background: rgba(255,255,255,0.04); border: 1px solid var(--border); display: flex; flex-direction: column; gap: 12px; }
+  .label { font-size: 10.5px; letter-spacing: 0.11em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+  .presets { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .preset { appearance: none; padding: 13px 11px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); color: var(--ink); font-size: 13px; font-weight: 500; text-align: left; cursor: pointer; }
+  .preset.active { background: var(--amber); border-color: var(--amber); color: var(--amber-ink); font-weight: 600; }
+  .preset.span2 { grid-column: span 2; }
+  .btn { appearance: none; border: 1px solid var(--border); background: var(--surface); color: var(--ink); padding: 11px 13px; border-radius: 11px; font-size: 13px; font-weight: 600; cursor: pointer; text-align: center; text-decoration: none; }
+  .btn.primary { background: var(--amber); border-color: var(--amber); color: var(--amber-ink); }
+  .btn.active { background: var(--surface-hi); border-color: rgba(255,255,255,0.28); }
+  .btn:disabled { opacity: 0.5; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .sl-row { display: flex; flex-direction: column; gap: 6px; }
+  .sl-head { display: flex; justify-content: space-between; font-size: 13px; }
+  .sl-val { font-family: ui-monospace, Menlo, monospace; font-size: 12px; color: var(--muted); }
+  input[type="range"] { -webkit-appearance: none; width: 100%; height: 6px; border-radius: 999px; background: rgba(255,255,255,0.16); outline: none; }
+  input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 22px; height: 22px; border-radius: 999px; background: var(--ink); border: 2px solid #0D1117; }
+  input[type="text"], input[type="password"], input[type="number"], select {
+    width: 100%; padding: 10px 11px; border-radius: 10px; border: 1px solid var(--border);
+    background: rgba(255,255,255,0.06); color: var(--ink); font-size: 13.5px; outline: none;
+  }
+  select option { background: #131A24; color: var(--ink); }
+  .field { display: flex; flex-direction: column; gap: 4px; }
+  .field label { font-size: 11.5px; color: var(--muted); }
+  .callout { padding: 10px 12px; border-radius: 11px; background: rgba(255,255,255,0.04); border: 1px solid var(--border); font-size: 12px; line-height: 1.45; color: var(--muted); }
+  .callout.ok { border-color: rgba(104,200,149,0.35); background: rgba(104,200,149,0.09); color: #CBEFD9; }
+  .callout.warn { border-color: rgba(232,184,109,0.35); background: rgba(232,184,109,0.09); color: #F2D8AE; }
+  .snap-box { width: 100%; aspect-ratio: 16/9; border-radius: 11px; overflow: hidden; border: 1px solid var(--border); background: #080B10; }
+  .snap-box img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .radio-row { display: flex; gap: 8px; padding: 10px; border-radius: 10px; border: 1px solid var(--border); background: rgba(255,255,255,0.03); align-items: flex-start; font-size: 12px; cursor: pointer; }
+  .radio-row input { margin-top: 2px; accent-color: var(--amber); }
+  .hidden { display: none !important; }
+  .link { color: var(--amber); font-size: 12px; text-decoration: none; }
+</style>
+</head>
+<body>
+<main class="shell">
+  <header>
+    <div>
+      <h1>Snow Window TV</h1>
+      <div class="sub">Direct Sony TV Control &amp; Setup</div>
+    </div>
+    <div class="badge"><span class="dot" id="connDot"></span><span id="connText">Ready</span></div>
+  </header>
+
+  <section class="card hidden" id="pinCard">
+    <div class="label">TV Pairing PIN</div>
+    <div class="field">
+      <label for="pinInput">Enter the 4-digit PIN displayed on your Sony TV</label>
+      <input id="pinInput" type="number" inputmode="numeric" placeholder="e.g. 4821" />
+    </div>
+    <button class="btn primary" id="savePinBtn" type="button">Pair With TV</button>
+  </section>
+
+  <nav class="tabs">
+    <button class="tab active" data-tab="remote" type="button">Remote</button>
+    <button class="tab" data-tab="camera" type="button">Tapo C120</button>
+    <button class="tab" data-tab="twin" type="button">Snow Twin</button>
+  </nav>
+
+  <!-- Tab 1: Remote -->
+  <section class="pane active" data-pane="remote">
+    <div class="card">
+      <div class="label">Atmosphere</div>
+      <div class="presets" id="presets"></div>
+      <button class="btn primary" id="gustBtn" type="button">Send Wind Gust</button>
+    </div>
+
+    <div class="card">
+      <div class="label">Fine Tuning</div>
+      <div class="sl-row"><div class="sl-head"><span>Ground Snow</span><span class="sl-val" id="vGround">78%</span></div><input id="sGround" type="range" min="0" max="1" step="0.01" value="0.78" /></div>
+      <div class="sl-row"><div class="sl-head"><span>Falling Snow</span><span class="sl-val" id="vFall">62%</span></div><input id="sFall" type="range" min="0" max="1" step="0.01" value="0.62" /></div>
+      <div class="sl-row"><div class="sl-head"><span>Wind</span><span class="sl-val" id="vWind">+32%</span></div><input id="sWind" type="range" min="-1" max="1" step="0.02" value="0.32" /></div>
+      <div class="sl-row"><div class="sl-head"><span>Window Frost</span><span class="sl-val" id="vFrost">28%</span></div><input id="sFrost" type="range" min="0" max="1" step="0.01" value="0.28" /></div>
+      <div class="sl-row"><div class="sl-head"><span>Winter Haze</span><span class="sl-val" id="vHaze">34%</span></div><input id="sHaze" type="range" min="0" max="1" step="0.01" value="0.34" /></div>
+    </div>
+
+    <div class="card">
+      <div class="label">Display &amp; Sound</div>
+      <div class="row">
+        <button class="btn" id="buildupBtn" type="button">Buildup Off</button>
+        <button class="btn" id="splitBtn" type="button">Before / After</button>
+      </div>
+      <div class="row">
+        <button class="btn" id="audioBtn" type="button">Sound Off</button>
+        <button class="btn" id="engineBtn" type="button">AI Snow Twin</button>
+      </div>
+      <div class="sl-row"><div class="sl-head"><span>Wind Volume</span><span class="sl-val" id="vWindVol">55%</span></div><input id="sWindVol" type="range" min="0" max="1" step="0.01" value="0.55" /></div>
+      <div class="sl-row"><div class="sl-head"><span>Fireplace Volume</span><span class="sl-val" id="vFireVol">35%</span></div><input id="sFireVol" type="range" min="0" max="1" step="0.01" value="0.35" /></div>
+    </div>
+  </section>
+
+  <!-- Tab 2: Tapo C120 -->
+  <section class="pane" data-pane="camera">
+    <div class="card">
+      <div class="label">TP-Link Tapo C120 (Hardware RTSP)</div>
+      <div class="callout" id="camStatus">Using built-in Demo Backyard until connected.</div>
+      <div class="row">
+        <div class="field"><label for="camHost">Camera IP</label><input id="camHost" type="text" placeholder="192.168.1.120" /></div>
+        <div class="field"><label for="camStream">Quality</label><select id="camStream"><option value="stream1">2K+ (stream1)</option><option value="stream2">Sub (stream2)</option></select></div>
+      </div>
+      <div class="row">
+        <div class="field"><label for="camUser">Camera Account User</label><input id="camUser" type="text" placeholder="tapo_snow" autocomplete="off" /></div>
+        <div class="field"><label for="camPass">Password</label><input id="camPass" type="password" placeholder="••••••••" autocomplete="off" /></div>
+      </div>
+      <div class="row">
+        <button class="btn primary" id="camConnectBtn" type="button">Connect Tapo</button>
+        <button class="btn" id="camDisconnectBtn" type="button">Use Demo</button>
+      </div>
+      <div class="callout">
+        <strong>In the Tapo app:</strong> Camera Settings → <strong>Advanced Settings → Camera Account</strong>. Create a local username &amp; password (separate from your TP-Link cloud login) and copy the IP from <strong>Device Info</strong>.
+      </div>
+    </div>
+  </section>
+
+  <!-- Tab 3: AI Snow Twin -->
+  <section class="pane" data-pane="twin">
+    <div class="card">
+      <div class="label">1. Live Camera Frame</div>
+      <div class="snap-box"><img id="snapImg" alt="Camera snapshot" /></div>
+      <div class="row">
+        <button class="btn" id="retakeBtn" type="button">Refresh Frame</button>
+        <a class="btn" id="dlSnapBtn" download="snow-window-snapshot.jpg">Download</a>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="label">2. Generate Your Single Snow Twin</div>
+      <div class="field">
+        <label for="depthSel">Snow Depth</label>
+        <select id="depthSel">
+          <option value="light">Light Dusting</option>
+          <option value="cozy" selected>Cozy Blanket</option>
+          <option value="deep">Deep Blizzard</option>
+        </select>
+      </div>
+      <div class="callout hidden" id="keySavedBox"></div>
+      <div id="keyEntryWrap" style="display:flex;flex-direction:column;gap:10px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <span style="font-size:12px;color:var(--muted);">Gemini or OpenAI Key</span>
+          <a class="link" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Free Gemini key →</a>
+        </div>
+        <input id="apiKeyInput" type="password" placeholder="Paste AIza… or sk-…" autocomplete="off" spellcheck="false" />
+        <label class="radio-row"><input type="radio" name="saveMode" value="ram" checked /><span><strong>Use once &amp; forget (RAM only)</strong><br/><span style="color:var(--muted);">Discarded immediately after creating your 1 image.</span></span></label>
+        <label class="radio-row"><input type="radio" name="saveMode" value="vault" /><span><strong>Save encrypted on TV</strong><br/><span style="color:var(--muted);">AES-256-GCM inside TV app storage.</span></span></label>
+      </div>
+      <button class="btn primary" id="genTwinBtn" type="button">Generate Snow Twin (~15s)</button>
+      <div class="callout hidden" id="twinMsg"></div>
+      <div class="row">
+        <button class="btn" id="forgetKeyBtn" type="button">Forget Saved Key</button>
+        <button class="btn" id="resetTwinBtn" type="button">Use Demo Twin</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="label">Free Manual Mode (No Key)</div>
+      <button class="btn" id="copyPromptBtn" type="button">Copy Pixel-Locked Prompt</button>
+      <label class="btn" style="display:block;">
+        Upload Snowy Twin From Phone
+        <input id="uploadInput" type="file" accept="image/*" class="hidden" />
+      </label>
+    </div>
+  </section>
+</main>
+
+<script>
+const PRESETS = [
+  { id: 'flurries', label: 'Light Flurries', patch: { preset: 'flurries', groundSnow: 0.34, snowfall: 0.28, wind: 0.12, flakeSize: 0.42, haze: 0.16, frost: 0.08, autoBuildup: false } },
+  { id: 'cozy', label: 'Cozy Snow', patch: { preset: 'cozy', groundSnow: 0.78, snowfall: 0.62, wind: 0.32, flakeSize: 0.55, haze: 0.34, frost: 0.28, autoBuildup: false } },
+  { id: 'storm', label: 'Heavy Drift', patch: { preset: 'storm', groundSnow: 0.96, snowfall: 0.94, wind: 0.82, flakeSize: 0.74, haze: 0.56, frost: 0.52, autoBuildup: false } },
+  { id: 'buildup', label: 'Blizzard Buildup', patch: { preset: 'buildup', groundSnow: 0.02, snowfall: 0.78, wind: 0.48, flakeSize: 0.60, haze: 0.42, frost: 0.18, autoBuildup: true } },
+  { id: 'morning', label: 'Morning After', patch: { preset: 'morning', groundSnow: 1.0, snowfall: 0.12, wind: 0.02, flakeSize: 0.36, haze: 0.20, frost: 0.38, autoBuildup: false } },
+];
+const PROMPT = "Exact pixel-aligned winter transformation of the attached photo from the identical camera angle, lens, and object positions. Cover the ground, lawn, walkway, deck railing tops, fence top edge, roofs, and tree branches in cozy, natural, softly drifted white snow with cool slate-blue shadows. Keep every structure, window, tree trunk, and object in its exact original pixel position. Soft overcast winter daylight. Do NOT draw falling snowflakes in the air, no text, no timestamps, no watermarks.";
+
+const $ = (id) => document.getElementById(id);
+const urlPin = new URLSearchParams(location.search).get('pin') || '';
+let pin = urlPin || sessionStorage.getItem('snow_pin') || '';
+if (urlPin) sessionStorage.setItem('snow_pin', urlPin);
+
+let state = {};
+let secretInfo = { anyConfigured: false };
+let debounceTimer = null;
+
+function headers(extra = {}) {
+  return { 'Content-Type': 'application/json', 'X-Snow-Pin': pin, ...extra };
+}
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, opts);
+  if (res.status === 401 || res.status === 403) {
+    $('pinCard').classList.remove('hidden');
+    $('connDot').className = 'dot warn';
+    $('connText').textContent = 'PIN needed';
+    throw new Error('Enter the 4-digit PIN shown on your Sony TV.');
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+  $('pinCard').classList.add('hidden');
+  $('connDot').className = 'dot';
+  $('connText').textContent = 'Synced';
+  return data;
+}
+
+const pct = (v) => Math.round((v || 0) * 100) + '%';
+const spct = (v) => { const n = Math.round((v || 0) * 100); return (n > 0 ? '+' : '') + n + '%'; };
+
+function buildPresets() {
+  const wrap = $('presets');
+  wrap.innerHTML = '';
+  PRESETS.forEach((p, i) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'preset' + (i === PRESETS.length - 1 ? ' span2' : '');
+    b.dataset.preset = p.id;
+    b.textContent = p.label;
+    b.onclick = () => sendPatch(p.patch, true);
+    wrap.appendChild(b);
+  });
+}
+
+function renderState() {
+  document.querySelectorAll('.preset').forEach((b) => b.classList.toggle('active', b.dataset.preset === state.preset));
+  const set = (id, vid, val, fmt = pct) => {
+    if (document.activeElement !== $(id) && val !== undefined) $(id).value = val;
+    if (val !== undefined) $(vid).textContent = fmt(val);
+  };
+  set('sGround', 'vGround', state.groundSnow);
+  set('sFall', 'vFall', state.snowfall);
+  set('sWind', 'vWind', state.wind, spct);
+  set('sFrost', 'vFrost', state.frost);
+  set('sHaze', 'vHaze', state.haze);
+  set('sWindVol', 'vWindVol', state.windVolume);
+  set('sFireVol', 'vFireVol', state.fireplaceVolume);
+  $('buildupBtn').classList.toggle('active', !!state.autoBuildup);
+  $('buildupBtn').textContent = state.autoBuildup ? 'Buildup On' : 'Buildup Off';
+  $('splitBtn').classList.toggle('active', !!state.splitCompare);
+  $('audioBtn').classList.toggle('active', !!state.audioEnabled);
+  $('audioBtn').textContent = state.audioEnabled ? 'Sound On' : 'Sound Off';
+  const twin = state.engineMode !== 'shader';
+  $('engineBtn').classList.toggle('active', twin);
+  $('engineBtn').textContent = twin ? 'AI Snow Twin' : 'Shader Mode';
+}
+
+function sendPatch(patch, immediate = false) {
+  state = { ...state, ...patch };
+  renderState();
+  clearTimeout(debounceTimer);
+  const go = () => api('/api/state', { method: 'POST', headers: headers(), body: JSON.stringify(patch) }).then((s) => { state = s; renderState(); }).catch(() => {});
+  if (immediate) go(); else debounceTimer = setTimeout(go, 80);
+}
+
+function refreshSnapshot() {
+  const url = '/api/snapshot.jpg?pin=' + encodeURIComponent(pin) + '&t=' + Date.now();
+  $('snapImg').src = url;
+  $('dlSnapBtn').href = url;
+}
+
+async function refreshAll() {
+  try {
+    state = await api('/api/state');
+    renderState();
+    const cam = await api('/api/camera/status');
+    const cbox = $('camStatus');
+    cbox.className = 'callout' + (cam.status === 'live' ? ' ok' : cam.status === 'error' ? ' warn' : '');
+    cbox.textContent = cam.status === 'live' ? ('Live: ' + cam.host + ' (' + cam.stream + ')') : (cam.lastError || ('Status: ' + cam.status));
+    if (cam.host && !$('camHost').value) $('camHost').value = cam.host;
+    if (cam.username && !$('camUser').value) $('camUser').value = cam.username;
+    secretInfo = await api('/api/secrets');
+    if (secretInfo.anyConfigured) {
+      const p = secretInfo.defaultProvider;
+      const info = secretInfo[p];
+      $('keySavedBox').className = 'callout ok';
+      $('keySavedBox').innerHTML = '<strong>' + (p === 'openai' ? 'OpenAI' : 'Gemini') + ' ready</strong> · ' + (info.hint || 'saved');
+      $('keyEntryWrap').classList.add('hidden');
+      $('forgetKeyBtn').classList.remove('hidden');
+    } else {
+      $('keySavedBox').classList.add('hidden');
+      $('keyEntryWrap').classList.remove('hidden');
+      $('forgetKeyBtn').classList.add('hidden');
+    }
+  } catch (e) {
+    // PIN card already shown if 403
+  }
+}
+
+document.querySelectorAll('.tab').forEach((t) => {
+  t.onclick = () => {
+    document.querySelectorAll('.tab').forEach((x) => x.classList.toggle('active', x === t));
+    document.querySelectorAll('.pane').forEach((p) => p.classList.toggle('active', p.dataset.pane === t.dataset.tab));
+    if (t.dataset.tab === 'twin') refreshSnapshot();
+  };
+});
+
+$('savePinBtn').onclick = () => {
+  pin = $('pinInput').value.trim();
+  sessionStorage.setItem('snow_pin', pin);
+  refreshAll();
+  refreshSnapshot();
+};
+
+$('gustBtn').onclick = () => api('/api/gust', { method: 'POST', headers: headers(), body: '{}' }).catch(() => {});
+[['sGround','groundSnow',true],['sFall','snowfall',true],['sWind','wind',true],['sFrost','frost',true],['sHaze','haze',true],['sWindVol','windVolume',false],['sFireVol','fireplaceVolume',false]].forEach(([id,key,custom]) => {
+  $(id).oninput = (e) => {
+    const patch = { [key]: Number(e.target.value) };
+    if (custom) patch.preset = 'custom';
+    if (key === 'groundSnow') patch.autoBuildup = false;
+    sendPatch(patch);
+  };
+});
+$('buildupBtn').onclick = () => sendPatch({ autoBuildup: !state.autoBuildup, preset: !state.autoBuildup ? 'buildup' : 'custom' }, true);
+$('splitBtn').onclick = () => sendPatch({ splitCompare: !state.splitCompare }, true);
+$('audioBtn').onclick = () => sendPatch({ audioEnabled: !state.audioEnabled }, true);
+$('engineBtn').onclick = () => sendPatch({ engineMode: state.engineMode === 'shader' ? 'twin' : 'shader' }, true);
+
+$('camConnectBtn').onclick = async () => {
+  const box = $('camStatus');
+  box.className = 'callout'; box.textContent = 'Connecting to Tapo C120…';
+  try {
+    const res = await api('/api/camera/connect', {
+      method: 'POST', headers: headers(),
+      body: JSON.stringify({ host: $('camHost').value.trim(), username: $('camUser').value.trim(), password: $('camPass').value, stream: $('camStream').value })
+    });
+    box.className = 'callout ok'; box.textContent = 'Connecting to ' + res.host + ' (' + res.stream + ')…';
+  } catch (e) { box.className = 'callout warn'; box.textContent = e.message; }
+};
+$('camDisconnectBtn').onclick = () => api('/api/camera/disconnect', { method: 'POST', headers: headers(), body: '{}' }).then(refreshAll).catch(() => {});
+
+$('retakeBtn').onclick = refreshSnapshot;
+$('genTwinBtn').onclick = async () => {
+  const msg = $('twinMsg'); const btn = $('genTwinBtn');
+  btn.disabled = true; msg.className = 'callout'; msg.textContent = 'Generating your single snow twin (~15s)…';
+  try {
+    const saveKey = document.querySelector('input[name="saveMode"]:checked')?.value === 'vault';
+    const key = $('apiKeyInput').value.trim();
+    const res = await api('/api/twin/generate', {
+      method: 'POST', headers: headers(),
+      body: JSON.stringify({ intensity: $('depthSel').value, apiKey: key || undefined, saveKey })
+    });
+    $('apiKeyInput').value = '';
+    msg.className = 'callout ok';
+    msg.textContent = res.savedToVault ? 'Snow Twin live on TV! Key saved encrypted.' : 'Snow Twin live on TV! Key discarded from memory.';
+    refreshAll();
+  } catch (e) {
+    msg.className = 'callout warn'; msg.textContent = e.message;
+  } finally { btn.disabled = false; }
+};
+$('forgetKeyBtn').onclick = () => api('/api/secrets', { method: 'DELETE', headers: headers() }).then(refreshAll).catch(() => {});
+$('resetTwinBtn').onclick = () => api('/api/twin', { method: 'DELETE', headers: headers() }).then(() => { $('twinMsg').className = 'callout ok'; $('twinMsg').textContent = 'Reverted to demo twin.'; }).catch(() => {});
+$('copyPromptBtn').onclick = () => navigator.clipboard.writeText(PROMPT).then(() => alert('Prompt copied!')).catch(() => prompt('Copy this prompt:', PROMPT));
+$('uploadInput').onchange = async (e) => {
+  const file = e.target.files?.[0]; if (!file) return;
+  const msg = $('twinMsg'); msg.className = 'callout'; msg.textContent = 'Uploading snowy twin to TV…';
+  const reader = new FileReader();
+  reader.onload = async () => {
+    try {
+      await api('/api/twin/upload', { method: 'POST', headers: headers(), body: JSON.stringify({ snowDataUrl: reader.result }) });
+      msg.className = 'callout ok'; msg.textContent = 'Custom Snow Twin live on TV!';
+    } catch (err) { msg.className = 'callout warn'; msg.textContent = err.message; }
+  };
+  reader.readAsDataURL(file);
+};
+
+buildPresets();
+refreshAll();
+if (!pin) $('pinCard').classList.remove('hidden');
+setInterval(() => { if (!document.hidden && pin) refreshAll(); }, 6000);
+</script>
+</body>
+</html>

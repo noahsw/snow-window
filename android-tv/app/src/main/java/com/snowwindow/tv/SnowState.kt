@@ -1,0 +1,190 @@
+package com.snowwindow.tv
+
+import org.json.JSONObject
+import java.net.URLEncoder
+
+data class SnowState(
+    val source: String = "demo",          // "demo" | "tapo"
+    val engineMode: String = "twin",      // "twin" | "shader"
+    val preset: String = "cozy",          // "flurries" | "cozy" | "storm" | "buildup" | "morning" | "custom"
+    val groundSnow: Float = 0.78f,
+    val snowfall: Float = 0.62f,
+    val wind: Float = 0.32f,              // -1..1
+    val flakeSize: Float = 0.55f,
+    val haze: Float = 0.34f,
+    val frost: Float = 0.28f,
+    val horizon: Float = 0.34f,           // 0.05..0.85
+    val motionCutout: Float = 0.65f,
+    val lightingAdapt: Float = 0.75f,
+    val splitCompare: Boolean = false,
+    val splitPos: Float = 0.50f,
+    val autoBuildup: Boolean = false,
+    val autoBuildupMinutes: Float = 10f,
+    val autoBuildupStartedAt: Long = 0L,
+    val audioEnabled: Boolean = false,
+    val windVolume: Float = 0.55f,
+    val fireplaceVolume: Float = 0.35f,
+) {
+    fun effectiveGroundSnow(nowMs: Long = System.currentTimeMillis()): Float {
+        if (!autoBuildup || autoBuildupStartedAt <= 0L) return groundSnow
+        val durationMs = (autoBuildupMinutes * 60_000f).coerceAtLeast(15_000f)
+        return ((nowMs - autoBuildupStartedAt).toFloat() / durationMs).coerceIn(0f, 1f)
+    }
+
+    fun applyJsonPatch(patch: JSONObject, nowMs: Long = System.currentTimeMillis()): SnowState {
+        fun optUnit(name: String, fallback: Float): Float =
+            if (patch.has(name) && !patch.isNull(name)) patch.optDouble(name, fallback.toDouble()).toFloat().coerceIn(0f, 1f) else fallback
+
+        val newSource = patch.optString("source", source).let { if (it == "tapo" || it == "demo") it else source }
+        val newEngine = patch.optString("engineMode", engineMode).let { if (it == "twin" || it == "shader") it else engineMode }
+        val newPreset = patch.optString("preset", preset).let {
+            if (it in setOf("flurries", "cozy", "storm", "buildup", "morning", "custom")) it else preset
+        }
+        val newWind = if (patch.has("wind") && !patch.isNull("wind")) patch.optDouble("wind", wind.toDouble()).toFloat().coerceIn(-1f, 1f) else wind
+        val newHorizon = if (patch.has("horizon") && !patch.isNull("horizon")) patch.optDouble("horizon", horizon.toDouble()).toFloat().coerceIn(0.05f, 0.85f) else horizon
+        val newBuildupMins = if (patch.has("autoBuildupMinutes") && !patch.isNull("autoBuildupMinutes")) {
+            patch.optDouble("autoBuildupMinutes", autoBuildupMinutes.toDouble()).toFloat().coerceIn(0.5f, 120f)
+        } else autoBuildupMinutes
+
+        val newBuildup = if (patch.has("autoBuildup") && !patch.isNull("autoBuildup")) patch.optBoolean("autoBuildup", autoBuildup) else autoBuildup
+        val newStartedAt = when {
+            patch.has("autoBuildupStartedAt") && !patch.isNull("autoBuildupStartedAt") -> patch.optLong("autoBuildupStartedAt", 0L).coerceAtLeast(0L)
+            newBuildup && !autoBuildup -> nowMs
+            !newBuildup -> 0L
+            else -> autoBuildupStartedAt
+        }
+
+        return copy(
+            source = newSource,
+            engineMode = newEngine,
+            preset = newPreset,
+            groundSnow = optUnit("groundSnow", groundSnow),
+            snowfall = optUnit("snowfall", snowfall),
+            wind = newWind,
+            flakeSize = optUnit("flakeSize", flakeSize),
+            haze = optUnit("haze", haze),
+            frost = optUnit("frost", frost),
+            horizon = newHorizon,
+            motionCutout = optUnit("motionCutout", motionCutout),
+            lightingAdapt = optUnit("lightingAdapt", lightingAdapt),
+            splitCompare = if (patch.has("splitCompare")) patch.optBoolean("splitCompare", splitCompare) else splitCompare,
+            splitPos = optUnit("splitPos", splitPos),
+            autoBuildup = newBuildup,
+            autoBuildupMinutes = newBuildupMins,
+            autoBuildupStartedAt = newStartedAt,
+            audioEnabled = if (patch.has("audioEnabled")) patch.optBoolean("audioEnabled", audioEnabled) else audioEnabled,
+            windVolume = optUnit("windVolume", windVolume),
+            fireplaceVolume = optUnit("fireplaceVolume", fireplaceVolume),
+        )
+    }
+
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("source", source)
+        put("engineMode", engineMode)
+        put("preset", preset)
+        put("groundSnow", groundSnow.toDouble())
+        put("snowfall", snowfall.toDouble())
+        put("wind", wind.toDouble())
+        put("flakeSize", flakeSize.toDouble())
+        put("haze", haze.toDouble())
+        put("frost", frost.toDouble())
+        put("horizon", horizon.toDouble())
+        put("motionCutout", motionCutout.toDouble())
+        put("lightingAdapt", lightingAdapt.toDouble())
+        put("splitCompare", splitCompare)
+        put("splitPos", splitPos.toDouble())
+        put("autoBuildup", autoBuildup)
+        put("autoBuildupMinutes", autoBuildupMinutes.toDouble())
+        put("autoBuildupStartedAt", if (autoBuildupStartedAt > 0L) autoBuildupStartedAt else JSONObject.NULL)
+        put("audioEnabled", audioEnabled)
+        put("windVolume", windVolume.toDouble())
+        put("fireplaceVolume", fireplaceVolume.toDouble())
+    }
+}
+
+data class SnowPreset(
+    val id: String,
+    val label: String,
+    val shortLabel: String,
+    val apply: (SnowState) -> SnowState,
+)
+
+object SnowPresets {
+    val ALL: List<SnowPreset> = listOf(
+        SnowPreset("flurries", "Light Flurries", "Flurries") { s ->
+            s.copy(preset = "flurries", groundSnow = 0.34f, snowfall = 0.28f, wind = 0.12f, flakeSize = 0.42f, haze = 0.16f, frost = 0.08f, autoBuildup = false, autoBuildupStartedAt = 0L)
+        },
+        SnowPreset("cozy", "Cozy Snow", "Cozy") { s ->
+            s.copy(preset = "cozy", groundSnow = 0.78f, snowfall = 0.62f, wind = 0.32f, flakeSize = 0.55f, haze = 0.34f, frost = 0.28f, autoBuildup = false, autoBuildupStartedAt = 0L)
+        },
+        SnowPreset("storm", "Heavy Drift", "Storm") { s ->
+            s.copy(preset = "storm", groundSnow = 0.96f, snowfall = 0.94f, wind = 0.82f, flakeSize = 0.74f, haze = 0.56f, frost = 0.52f, autoBuildup = false, autoBuildupStartedAt = 0L)
+        },
+        SnowPreset("buildup", "Blizzard Buildup", "Buildup") { s ->
+            s.copy(preset = "buildup", groundSnow = 0.02f, snowfall = 0.78f, wind = 0.48f, flakeSize = 0.60f, haze = 0.42f, frost = 0.18f, autoBuildup = true, autoBuildupStartedAt = System.currentTimeMillis())
+        },
+        SnowPreset("morning", "Morning After", "Morning") { s ->
+            s.copy(preset = "morning", groundSnow = 1.0f, snowfall = 0.12f, wind = 0.02f, flakeSize = 0.36f, haze = 0.20f, frost = 0.38f, autoBuildup = false, autoBuildupStartedAt = 0L)
+        },
+    )
+
+    fun byId(id: String): SnowPreset? = ALL.find { it.id == id }
+}
+
+data class TapoConfig(
+    val host: String = "",
+    val port: Int = 554,
+    val username: String = "",
+    val password: String = "",
+    val stream: String = "stream1",
+) {
+    fun buildRtspUrl(): String {
+        val cleanHost = host.trim()
+        val cleanStream = if (stream == "stream2") "stream2" else "stream1"
+        val auth = if (username.isNotBlank()) {
+            val u = URLEncoder.encode(username.trim(), "UTF-8").replace("+", "%20")
+            val p = URLEncoder.encode(password, "UTF-8").replace("+", "%20")
+            "$u:$p@"
+        } else ""
+        return "rtsp://$auth$cleanHost:$port/$cleanStream"
+    }
+
+    fun redactedUrl(): String {
+        if (host.isBlank()) return ""
+        val cleanStream = if (stream == "stream2") "stream2" else "stream1"
+        val auth = if (username.isNotBlank()) "${username.trim()}:***@" else ""
+        return "rtsp://$auth${host.trim()}:$port/$cleanStream"
+    }
+}
+
+object SecretUtils {
+    private val GEMINI_RE = Regex("^AIza[A-Za-z0-9_-]{10,}$")
+    private val OPENAI_RE = Regex("^sk-[A-Za-z0-9_-]{10,}$")
+    private val SCRUB_GEMINI = Regex("AIza[A-Za-z0-9_-]{12,}")
+    private val SCRUB_OPENAI = Regex("sk-[A-Za-z0-9_-]{12,}")
+    private val SCRUB_RTSP = Regex("(rtsp://)[^:/@\\s]+:[^@\\s]+@", RegexOption.IGNORE_CASE)
+
+    fun detectProvider(key: String?): String? {
+        val k = key?.trim().orEmpty()
+        return when {
+            GEMINI_RE.matches(k) -> "gemini"
+            OPENAI_RE.matches(k) -> "openai"
+            else -> null
+        }
+    }
+
+    fun maskKey(key: String?): String? {
+        val k = key?.trim().orEmpty()
+        if (k.isEmpty()) return null
+        if (k.length < 10) return "••••"
+        return "${k.take(4)}••••${k.takeLast(4)}"
+    }
+
+    fun scrubSecrets(text: String?): String {
+        if (text.isNullOrEmpty()) return ""
+        return text
+            .replace(SCRUB_GEMINI, "[REDACTED]")
+            .replace(SCRUB_OPENAI, "[REDACTED]")
+            .replace(SCRUB_RTSP, "$1[REDACTED]@")
+    }
+}

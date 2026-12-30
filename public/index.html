@@ -1,0 +1,475 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Snow Window — Live Outdoor Snow Studio</title>
+  <meta name="description" content="Turn your TP-Link Tapo 2K+ camera into a live snow-covered window projected onto your Sony TV." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230D1117'/%3E%3Cpath d='M16 5v22M5 16h22M8.2 8.2l15.6 15.6M23.8 8.2L8.2 23.8' stroke='%23F3F6FA' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/css/studio.css" />
+</head>
+<body>
+  <main class="stage" id="stage">
+    <canvas id="snowCanvas" aria-label="Live snow-covered outdoor view"></canvas>
+    <canvas id="maskCanvas" aria-label="Snow mask paint layer"></canvas>
+  </main>
+
+  <div class="split-labels ui-chrome" id="splitLabels">
+    <span class="split-tag">Live Before</span>
+    <span class="split-tag">Snow Window</span>
+  </div>
+
+  <div class="split-handle" id="splitHandle" role="slider" aria-label="Before and after split divider" aria-valuemin="5" aria-valuemax="95" aria-valuenow="50" tabindex="0">
+    <div class="split-handle-knob">
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l-6-6 6-6M15 6l6 6-6 6"/></svg>
+    </div>
+  </div>
+
+  <!-- Minimal top-left brand badge -->
+  <header class="brand-badge ui-chrome" id="brandBadge">
+    <div class="brand-mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 2v20M2 12h20M4.9 4.9l14.2 14.2M19.1 4.9L4.9 19.1"/>
+      </svg>
+    </div>
+    <div>
+      <h1 class="brand-title">Snow Window</h1>
+      <div class="brand-meta">
+        <span class="status-dot" id="liveDot"></span>
+        <span id="statusText">Demo Yard · AI Twin · -- fps</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- Active paint-mask brush bar -->
+  <div class="mask-bar ui-chrome" id="maskBar">
+    <button class="pill-btn is-active" id="brushAddBtn" type="button">Add Snow</button>
+    <button class="pill-btn" id="brushClearBtn" type="button">Keep Clear</button>
+    <button class="pill-btn" id="brushEraseBtn" type="button">Erase</button>
+    <input class="mask-bar-range" id="brushSizeInput" type="range" min="12" max="110" value="40" aria-label="Brush size" />
+    <button class="pill-btn" id="maskWipeBtn" type="button">Reset</button>
+    <button class="pill-btn is-amber" id="maskDoneBtn" type="button">Done</button>
+  </div>
+
+  <!-- Minimal floating bottom dock -->
+  <nav class="dock ui-chrome" aria-label="Snow Window controls">
+    <div class="dock-group" id="presetDock"></div>
+    <div class="dock-sep"></div>
+    <div class="dock-group">
+      <button class="pill-btn" id="dockGustBtn" type="button" title="Send a wind gust">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M9.6 4.6A2 2 0 1 1 11 8H2M17.6 10.6A2 2 0 1 1 19 14H2M12.6 19.4A2 2 0 1 0 14 16H2"/></svg>
+        Gust
+      </button>
+      <button class="pill-btn" id="dockSplitBtn" type="button" title="Toggle before/after split view">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
+        Split
+      </button>
+      <button class="pill-btn" id="dockSoundBtn" type="button" title="Toggle cozy wind &amp; fireplace sound">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a9.9 9.9 0 0 1 0 14"/></svg>
+        Sound
+      </button>
+      <button class="pill-btn" id="dockMaskBtn" type="button" title="Paint snow mask directly on the yard">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19l7-7 3 3-7 7-3-3z"/><path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/></svg>
+        Mask
+      </button>
+      <button class="pill-btn" id="dockTwinBtn" type="button" title="Create your 1-image pixel-locked AI Snow Twin">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+        Snow Twin
+      </button>
+    </div>
+    <div class="dock-sep"></div>
+    <div class="dock-group">
+      <button class="pill-btn" id="dockDrawerBtn" type="button" title="Open controls &amp; camera setup">Controls</button>
+      <a class="pill-btn is-amber" id="dockTvLink" href="/tv" target="_blank" rel="noopener" title="Open clean fullscreen Sony TV display">TV Window</a>
+    </div>
+  </nav>
+
+  <!-- Right slide-over drawer -->
+  <aside class="drawer ui-chrome" id="drawer" aria-label="Snow Window setup and atmosphere controls">
+    <div class="drawer-head">
+      <h2 class="drawer-heading">Studio Controls</h2>
+      <button class="icon-btn" id="drawerCloseBtn" type="button" aria-label="Close drawer">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+
+    <div class="tab-bar" role="tablist">
+      <button class="tab-btn is-active" data-tab="atmosphere" role="tab" aria-selected="true" type="button">Atmosphere</button>
+      <button class="tab-btn" data-tab="camera" role="tab" aria-selected="false" type="button">Camera &amp; AI</button>
+      <button class="tab-btn" data-tab="tv" role="tab" aria-selected="false" type="button">Sony TV</button>
+    </div>
+
+    <div class="drawer-body">
+      <!-- Tab 1: Atmosphere -->
+      <section class="tab-pane is-active" data-pane="atmosphere">
+        <div class="section">
+          <div class="section-label">Ground Snow Engine</div>
+          <div class="segmented">
+            <button class="seg-btn is-active" id="engTwinBtn" type="button">AI Snow Twin</button>
+            <button class="seg-btn" id="engShaderBtn" type="button">Real-Time Shader</button>
+          </div>
+          <p class="helper-text" id="engineHint">
+            Blends a camera-locked winter twin of your yard with live lighting tracking and real-time motion pass-through.
+          </p>
+        </div>
+
+        <div class="section">
+          <div class="section-label">Snow &amp; Weather</div>
+
+          <div class="control-row">
+            <div class="control-head"><span>Ground Snow Depth</span><span class="control-val" id="valGroundSnow">78%</span></div>
+            <input id="slGroundSnow" type="range" min="0" max="1" step="0.01" value="0.78" />
+          </div>
+
+          <div class="control-row">
+            <div class="control-head"><span>Falling Snow</span><span class="control-val" id="valSnowfall">62%</span></div>
+            <input id="slSnowfall" type="range" min="0" max="1" step="0.01" value="0.62" />
+          </div>
+
+          <div class="control-row">
+            <div class="control-head"><span>Wind Drift</span><span class="control-val" id="valWind">+32%</span></div>
+            <input id="slWind" type="range" min="-1" max="1" step="0.02" value="0.32" />
+          </div>
+
+          <div class="control-row">
+            <div class="control-head"><span>Flake Size</span><span class="control-val" id="valFlakeSize">55%</span></div>
+            <input id="slFlakeSize" type="range" min="0" max="1" step="0.01" value="0.55" />
+          </div>
+
+          <div class="control-row">
+            <div class="control-head"><span>Winter Haze</span><span class="control-val" id="valHaze">34%</span></div>
+            <input id="slHaze" type="range" min="0" max="1" step="0.01" value="0.34" />
+          </div>
+
+          <div class="control-row">
+            <div class="control-head"><span>Window Frost</span><span class="control-val" id="valFrost">28%</span></div>
+            <input id="slFrost" type="range" min="0" max="1" step="0.01" value="0.28" />
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="section-label">Auto-Accumulation Buildup</div>
+          <div class="switch-row">
+            <span class="helper-text" style="color:var(--ink);">Gradually build snow from 0% to 100%</span>
+            <label class="switch">
+              <input id="swBuildup" type="checkbox" />
+              <span class="switch-track"></span>
+            </label>
+          </div>
+          <div class="segmented cols-4" id="buildupDurGroup">
+            <button class="seg-btn" data-mins="2" type="button">2m</button>
+            <button class="seg-btn" data-mins="5" type="button">5m</button>
+            <button class="seg-btn is-active" data-mins="10" type="button">10m</button>
+            <button class="seg-btn" data-mins="20" type="button">20m</button>
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="section-label">Real-Time Blending</div>
+          <div class="control-row">
+            <div class="control-head"><span>Motion Cutout</span><span class="control-val" id="valMotion">65%</span></div>
+            <input id="slMotion" type="range" min="0" max="1" step="0.01" value="0.65" />
+          </div>
+          <div class="control-row" id="rowLightingAdapt">
+            <div class="control-head"><span>Lighting Match</span><span class="control-val" id="valLighting">75%</span></div>
+            <input id="slLighting" type="range" min="0" max="1" step="0.01" value="0.75" />
+          </div>
+          <div class="control-row" id="rowHorizon">
+            <div class="control-head"><span>Sky Horizon Line</span><span class="control-val" id="valHorizon">34%</span></div>
+            <input id="slHorizon" type="range" min="0.05" max="0.85" step="0.01" value="0.34" />
+          </div>
+          <div class="btn-row">
+            <button class="btn" id="drawerMaskBtn" type="button">Paint Snow Mask</button>
+            <button class="btn" id="clearMaskBtn" type="button">Clear Mask</button>
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="section-label">Cozy Audio Mix</div>
+          <div class="control-row">
+            <div class="control-head"><span>Outdoor Wind</span><span class="control-val" id="valWindVol">55%</span></div>
+            <input id="slWindVol" type="range" min="0" max="1" step="0.01" value="0.55" />
+          </div>
+          <div class="control-row">
+            <div class="control-head"><span>Fireplace Crackle</span><span class="control-val" id="valFireVol">35%</span></div>
+            <input id="slFireVol" type="range" min="0" max="1" step="0.01" value="0.35" />
+          </div>
+          <p class="helper-text">Tip: press <code>H</code> to hide all UI chrome for recording or mirroring.</p>
+        </div>
+      </section>
+
+      <!-- Tab 2: Camera & AI -->
+      <section class="tab-pane" data-pane="camera">
+        <div class="section">
+          <div class="section-label">Video Source</div>
+          <div class="segmented cols-4" id="sourceSeg">
+            <button class="seg-btn is-active" data-src="demo" type="button">Demo</button>
+            <button class="seg-btn" data-src="tapo" type="button">Tapo</button>
+            <button class="seg-btn" data-src="webcam" type="button">Webcam</button>
+            <button class="seg-btn" data-src="upload" type="button">File</button>
+          </div>
+        </div>
+
+        <!-- Tapo RTSP Config -->
+        <div class="section" id="tapoPanel">
+          <div class="section-label">TP-Link Tapo 2K+ RTSP Bridge</div>
+          <div class="callout" id="ffmpegCallout">Checking ffmpeg bridge…</div>
+
+          <div class="field-grid">
+            <div class="field">
+              <label for="tapoHost">Camera Local IP</label>
+              <input class="text-input" id="tapoHost" type="text" placeholder="192.168.1.120" />
+            </div>
+            <div class="field">
+              <label for="tapoStream">Quality</label>
+              <select class="select-input" id="tapoStream">
+                <option value="stream1">2K+ Main (stream1)</option>
+                <option value="stream2">Smooth Sub (stream2)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="field-grid">
+            <div class="field">
+              <label for="tapoUser">Camera Account User</label>
+              <input class="text-input" id="tapoUser" type="text" placeholder="tapo_snow" autocomplete="off" />
+            </div>
+            <div class="field">
+              <label for="tapoPass">Password</label>
+              <input class="text-input" id="tapoPass" type="password" placeholder="••••••••" autocomplete="off" />
+            </div>
+          </div>
+
+          <div class="field-grid">
+            <div class="field">
+              <label for="tapoPort">RTSP Port</label>
+              <input class="text-input" id="tapoPort" type="number" value="554" />
+            </div>
+            <div class="field">
+              <label for="tapoFps">Frame Rate</label>
+              <input class="text-input" id="tapoFps" type="number" min="5" max="30" value="24" />
+            </div>
+          </div>
+
+          <div class="btn-row">
+            <button class="btn btn-primary" id="tapoConnectBtn" type="button">Connect Tapo</button>
+            <button class="btn" id="tapoDisconnectBtn" type="button">Disconnect</button>
+          </div>
+          <div class="callout" id="tapoStatusBox">Disconnected — using Demo Backyard until connected.</div>
+
+          <div class="callout">
+            <strong>3-step Tapo Camera Account setup:</strong><br />
+            1. Open Tapo app → select camera → Settings (gear).<br />
+            2. <strong>Advanced Settings → Camera Account</strong> → create username/password (separate from your TP-Link cloud login).<br />
+            3. Copy the IP under <strong>Device Info</strong>. Wired Tapo cameras support RTSP reliably; battery models don’t expose continuous RTSP.
+          </div>
+        </div>
+
+        <!-- Upload local video/photo panel -->
+        <div class="section hidden" id="uploadPanel">
+          <div class="section-label">Local Footage or Photo</div>
+          <div class="dropzone" id="sourceDropzone">
+            Drop an MP4, MOV, WebM, JPG, or PNG here<br />or click to browse
+          </div>
+          <input id="sourceFileInput" type="file" accept="video/*,image/*" class="hidden" />
+        </div>
+
+        <!-- AI Snow Twin Studio -->
+        <div class="section">
+          <div class="section-label">AI Snow Twin Studio</div>
+          <p class="helper-text">
+            You only need <strong>one</strong> pixel-locked snowy photo of your camera angle. Snow Window blends live lighting, motion, and 60 fps snowfall on top.
+          </p>
+          <div class="callout" id="drawerKeyStatus">No API key saved (RAM-only &amp; manual modes ready).</div>
+          <button class="btn btn-primary" id="drawerOpenWizardBtn" type="button">Open Snow Twin Wizard</button>
+          <div class="btn-row">
+            <button class="btn" id="downloadSnapBtn" type="button">Download Snapshot</button>
+            <button class="btn" id="copyPromptBtn" type="button">Copy Prompt</button>
+          </div>
+          <div class="dropzone" id="twinDropzone">
+            <strong>Quick drop:</strong> drag a snowy twin photo here anytime
+          </div>
+          <input id="twinFileInput" type="file" accept="image/*" class="hidden" />
+          <button class="btn" id="resetTwinBtn" type="button">Revert to Demo Twin</button>
+        </div>
+      </section>
+
+      <!-- Tab 3: Sony TV & Remote -->
+      <section class="tab-pane" data-pane="tv">
+        <div class="section">
+          <div class="section-label">Scan with Phone or Sony TV</div>
+          <div class="qr-grid">
+            <div class="qr-card">
+              <div class="qr-box" id="tvQrBox"></div>
+              <div class="qr-title">Sony TV Display</div>
+              <div class="qr-url" id="tvUrlText">http://localhost:3456/tv</div>
+            </div>
+            <div class="qr-card">
+              <div class="qr-box" id="remoteQrBox"></div>
+              <div class="qr-title">Couch Remote</div>
+              <div class="qr-url" id="remoteUrlText">http://localhost:3456/remote</div>
+            </div>
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-primary" id="openTvBtn" type="button">Open TV Window</button>
+            <button class="btn" id="copyRemoteUrlBtn" type="button">Copy Remote URL</button>
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="section-label">LAN Sony TV Discovery</div>
+          <button class="btn" id="scanTvsBtn" type="button">Scan Network for Sony TVs</button>
+          <div class="device-list" id="tvDeviceList"></div>
+        </div>
+
+        <div class="section">
+          <div class="section-label">Send to Your Sony TV</div>
+          <div class="segmented cols-4" id="castTabSeg">
+            <button class="seg-btn is-active" data-cast="chromecast" type="button">Cast</button>
+            <button class="seg-btn" data-cast="airplay" type="button">AirPlay</button>
+            <button class="seg-btn" data-cast="browser" type="button">TV Browser</button>
+            <button class="seg-btn" data-cast="hdmi" type="button">HDMI</button>
+          </div>
+          <div class="cast-guide" id="castGuide"></div>
+        </div>
+      </section>
+    </div>
+  </aside>
+
+  <!-- 1-Image Snow Twin Wizard Modal -->
+  <div class="modal-backdrop" id="twinWizardModal" role="dialog" aria-modal="true" aria-labelledby="wizardTitle" aria-hidden="true">
+    <div class="wizard-modal">
+      <div class="wizard-head">
+        <div>
+          <h2 class="wizard-title" id="wizardTitle">Create Your Snow Twin</h2>
+          <p class="wizard-subtitle">
+            Generate <strong>one</strong> pixel-locked winter photo of this exact camera angle. Snow Window blends live lighting, motion, and 60 fps snowfall on top.
+          </p>
+        </div>
+        <button class="icon-btn" id="wizardCloseBtn" type="button" aria-label="Close Snow Twin Wizard">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+
+      <div class="wizard-body">
+        <!-- Left column: Live snapshot preview -->
+        <div class="wizard-col">
+          <div class="section-label">1. Camera Frame Snapshot</div>
+          <div class="wizard-preview-frame">
+            <img id="wizardSnapImg" alt="Captured camera snapshot" />
+          </div>
+          <div class="wizard-preview-meta">
+            <span class="helper-text">Wait until no car or person is walking through frame.</span>
+            <button class="btn" id="wizardRetakeBtn" type="button" style="flex-shrink:0;">Retake</button>
+          </div>
+          <div class="callout">
+            <strong>Tip:</strong> Only re-run this if your camera is bumped or moved. Day &amp; evening light changes adapt automatically in real time.
+          </div>
+        </div>
+
+        <!-- Right column: 1-Click Generator or Free Manual -->
+        <div class="wizard-col">
+          <div class="section-label">2. Snow Depth</div>
+          <div class="segmented cols-3" id="wizardDepthSeg">
+            <button class="seg-btn" data-depth="light" type="button">Light Dusting</button>
+            <button class="seg-btn is-active" data-depth="cozy" type="button">Cozy Blanket</button>
+            <button class="seg-btn" data-depth="deep" type="button">Deep Blizzard</button>
+          </div>
+
+          <div class="section-label" style="margin-top:4px;">3. Method</div>
+          <div class="segmented" id="wizardMethodSeg">
+            <button class="seg-btn is-active" data-method="ai" type="button">Instant AI (1 Click)</button>
+            <button class="seg-btn" data-method="manual" type="button">Free Manual (No Key)</button>
+          </div>
+
+          <!-- Instant AI Pane -->
+          <div id="wizardAiPane" style="display:flex;flex-direction:column;gap:12px;">
+            <!-- Configured key box -->
+            <div id="wizardKeyConfiguredBox" class="hidden" style="display:flex;flex-direction:column;gap:10px;">
+              <div class="callout is-ok" id="wizardConfiguredText"></div>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+                <button class="btn-link-inline" id="wizardSwitchKeyBtn" type="button">Use a different key</button>
+                <button class="btn-link-inline hidden" id="wizardForgetKeyBtn" type="button" style="color:#F2D8AE;">Forget saved key</button>
+              </div>
+            </div>
+
+            <!-- Key entry box (default when none saved) -->
+            <div id="wizardKeyEntryBox" style="display:flex;flex-direction:column;gap:10px;">
+              <div class="wizard-label-row">
+                <label for="wizardApiKeyInput" style="font-size:11.5px;color:var(--ink-muted);">Gemini or OpenAI API Key</label>
+                <a class="wizard-link" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Get a free Gemini API key →</a>
+              </div>
+              <input
+                class="text-input"
+                id="wizardApiKeyInput"
+                type="password"
+                placeholder="Paste AIza… (Gemini) or sk-… (OpenAI)"
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                <span class="detect-badge" id="wizardDetectBadge">Auto-detects Gemini or OpenAI</span>
+                <button class="btn-link-inline hidden" id="wizardCancelSwitchBtn" type="button">Use saved key</button>
+              </div>
+
+              <div class="security-choices" id="wizardSecurityChoices">
+                <label class="radio-card is-selected" id="radioCardRam">
+                  <input type="radio" name="keyStorage" value="ram" checked />
+                  <div>
+                    <div class="radio-title">Use once &amp; forget (RAM only)</div>
+                    <div class="radio-desc">Discarded right after generating this single image. Never written to disk or browser storage.</div>
+                  </div>
+                </label>
+                <label class="radio-card" id="radioCardVault">
+                  <input type="radio" name="keyStorage" value="vault" id="radioVaultInput" />
+                  <div>
+                    <div class="radio-title">Save encrypted locally (0600)</div>
+                    <div class="radio-desc" id="radioVaultDesc">Stored with AES-256-GCM on this computer only (never in browser storage or git).</div>
+                  </div>
+                </label>
+              </div>
+            </div>
+
+            <button class="btn btn-primary" id="wizardGenerateBtn" type="button" style="padding:11px 14px;font-size:13px;">Generate Snow Twin (~15s)</button>
+          </div>
+
+          <!-- Free Manual Pane -->
+          <div id="wizardManualPane" class="manual-steps hidden">
+            <div class="manual-step">
+              <div style="display:flex;align-items:center;"><span class="manual-step-num">1</span>Save the captured frame</div>
+              <button class="btn" id="wizardDlSnapBtn" type="button">Download</button>
+            </div>
+            <div class="manual-step">
+              <div style="display:flex;align-items:center;"><span class="manual-step-num">2</span>Copy the pixel-locked prompt</div>
+              <button class="btn" id="wizardCopyPromptBtn" type="button">Copy Prompt</button>
+            </div>
+            <div class="dropzone" id="wizardDropzone">
+              <span class="manual-step-num" style="margin-right:4px;">3</span>
+              <strong>Drop the snowy image here</strong><br />or click to browse (Gemini Web, ChatGPT, etc.)
+            </div>
+            <input id="wizardFileInput" type="file" accept="image/*" class="hidden" />
+          </div>
+
+          <div class="callout hidden" id="wizardFeedback"></div>
+
+          <div class="btn-row hidden" id="wizardDoneRow">
+            <button class="btn" id="wizardCompareBtn" type="button">Compare Before / After</button>
+            <button class="btn btn-primary" id="wizardDoneBtn" type="button">Done</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <div class="gl-error" id="glError">
+    <div>
+      <h2 style="font-family:var(--font-serif);font-size:28px;margin:0 0 8px;">WebGL2 Required</h2>
+      <p style="color:var(--ink-muted);max-width:380px;">Please open Snow Window in a modern browser (Chrome, Safari, Edge, or Firefox) with hardware acceleration enabled.</p>
+    </div>
+  </div>
+
+  <script type="module" src="/js/studio.js"></script>
+</body>
+</html>

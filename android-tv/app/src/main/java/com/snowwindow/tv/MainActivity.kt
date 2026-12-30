@@ -1,0 +1,417 @@
+package com.snowwindow.tv
+
+import android.app.Activity
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.opengl.GLSurfaceView
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.View
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import org.json.JSONObject
+
+/**
+ * Standalone fullscreen Sony Android TV / Google TV activity.
+ * Runs hardware RTSP decode -> OpenGL ES 3.0 1080p60 snow renderer -> Sony X1/XR 4K upscale.
+ * Controlled via Sony remote D-pad OR the QR-paired phone setup & couch remote.
+ */
+class MainActivity : Activity() {
+    private val uiHandler = Handler(Looper.getMainLooper())
+    private lateinit var vault: LocalVault
+    private lateinit var glView: GLSurfaceView
+    private lateinit var renderer: SnowRenderer
+    private lateinit var rtspPlayer: TapoRtspPlayer
+    private lateinit var audioSynth: WinterAudioSynth
+    private lateinit var webServer: TvWebServer
+
+    private lateinit var qrCard: LinearLayout
+    private lateinit var qrImage: ImageView
+    private lateinit var qrUrlText: TextView
+    private lateinit var hudBar: LinearLayout
+    private lateinit var toastPill: TextView
+
+    @Volatile private var state = SnowState()
+    private var lastBackMs = 0L
+    private val hideHudTask = Runnable { hudBar.animate().alpha(0f).setDuration(260).withEndAction { hudBar.visibility = View.GONE }.start() }
+    private val hideQrTask = Runnable { qrCard.animate().alpha(0f).setDuration(400).withEndAction { qrCard.visibility = View.GONE }.start() }
+    private val hideToastTask = Runnable { toastPill.animate().alpha(0f).setDuration(300).withEndAction { toastPill.visibility = View.GONE }.start() }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        hideSystemUi()
+
+        vault = LocalVault(filesDir)
+        val pairingPin = vault.getOrCreatePairingPin()
+        audioSynth = WinterAudioSynth()
+
+        val root = FrameLayout(this).apply { setBackgroundColor(Color.parseColor("#0D1117")) }
+
+        glView = GLSurfaceView(this).apply {
+            setEGLContextClientVersion(3)
+            holder.setFixedSize(1920, 1080)
+            preserveEGLContextOnPause = true
+        }
+
+        rtspPlayer = TapoRtspPlayer(this) { statusJson ->
+            val stStr = statusJson.optString("status")
+            if (stStr == "live") showToast("Tapo C120 live")
+        }
+
+        renderer = SnowRenderer(
+            context = this,
+            onSurfaceReady = { surface -> rtspPlayer.setSurface(surface) },
+            onAmbientUpdate = { wind, gust ->
+                val s = state
+                audioSynth.update(s.audioEnabled, wind, s.windVolume, s.fireplaceVolume, gust)
+            },
+        )
+        glView.setRenderer(renderer)
+        glView.renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+        root.addView(glView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+
+        // Build native frosted overlays
+        qrCard = buildQrCard(pairingPin)
+        root.addView(
+            qrCard,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT).apply {
+                gravity = Gravity.BOTTOM or Gravity.END
+                setMargins(0, 0, dp(32), dp(32))
+            },
+        )
+
+        hudBar = buildHudBar()
+        root.addView(
+            hudBar,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT).apply {
+                gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                setMargins(0, 0, 0, dp(36))
+            },
+        )
+
+        toastPill = TextView(this).apply {
+            setTextColor(Color.parseColor("#F3F6FA"))
+            textSize = 14f
+            setPadding(dp(18), dp(9), dp(18), dp(9))
+            background = pillBg(Color.parseColor("#CC0D1117"), Color.parseColor("#33FFFFFF"), dp(99))
+            visibility = View.GONE
+            alpha = 0f
+        }
+        root.addView(
+            toastPill,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT).apply {
+                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                setMargins(0, dp(28), 0, 0)
+            },
+        )
+
+        setContentView(root)
+
+        // Start embedded PIN-paired setup & remote server
+        webServer = TvWebServer(
+            context = this,
+            vault = vault,
+            pairingPin = pairingPin,
+            callbacks = object : TvWebServer.Callbacks {
+                override fun getState(): SnowState = state
+                override fun updateState(patch: JSONObject): SnowState {
+                    val next = state.applyJsonPatch(patch)
+                    applyState(next, announce = patch.has("preset") && patch.optString("preset") != "custom")
+                    return next
+                }
+                override fun triggerGust() {
+                    val dir = if (state.wind >= 0f) 1f else -1f
+                    renderer.triggerGust(0.95f, dir)
+                    showToast("Wind gust")
+                }
+                override fun getCameraStatus(): JSONObject = rtspPlayer.getStatusJson()
+                override fun connectTapo(config: TapoConfig): JSONObject {
+                    rtspPlayer.connect(config)
+                    applyState(state.copy(source = "tapo"), announce = false)
+                    showToast("Connecting to Tapo C120…")
+                    return rtspPlayer.getStatusJson()
+                }
+                override fun disconnectTapo(): JSONObject {
+                    rtspPlayer.disconnect()
+                    applyState(state.copy(source = "demo"), announce = false)
+                    showToast("Switched to Demo Backyard")
+                    return rtspPlayer.getStatusJson()
+                }
+                override fun captureSnapshotJpeg(): ByteArray? = renderer.captureSnapshotJpeg(glView)
+                override fun onTwinUpdated() {
+                    renderer.requestTwinReload()
+                    applyState(state.copy(engineMode = "twin"), announce = false)
+                    showToast("Snow Twin updated!")
+                }
+            },
+        )
+        webServer.start()
+
+        // Render scannable QR code on TV for first-run phone pairing
+        val pairUrl = webServer.getPairingUrl()
+        qrImage.setImageBitmap(QrMatrix.toBitmap(pairUrl, dp(164), 3))
+        qrUrlText.text = pairUrl.substringBefore("?") + "\nPIN: $pairingPin"
+        showQr(autoHideMs = 25_000L)
+
+        // Restore saved Tapo C120 connection automatically on launch
+        vault.loadTapoConfig()?.takeIf { it.host.isNotBlank() }?.let { saved ->
+            rtspPlayer.connect(saved)
+            applyState(state.copy(source = "tapo"), announce = false)
+        }
+    }
+
+    private fun applyState(next: SnowState, announce: Boolean) {
+        state = next
+        renderer.updateState(next)
+        audioSynth.update(next.audioEnabled, next.wind, next.windVolume, next.fireplaceVolume, renderer.currentGust())
+        if (announce) {
+            val label = SnowPresets.byId(next.preset)?.label ?: next.preset
+            showToast(label)
+        }
+    }
+
+    private fun cyclePreset(delta: Int) {
+        val list = SnowPresets.ALL
+        val idx = list.indexOfFirst { it.id == state.preset }.let { if (it < 0) 1 else it }
+        val nextPreset = list[(idx + delta + list.size) % list.size]
+        applyState(nextPreset.apply(state), announce = true)
+    }
+
+    private fun showHud() {
+        uiHandler.removeCallbacks(hideHudTask)
+        hudBar.visibility = View.VISIBLE
+        hudBar.animate().alpha(1f).setDuration(180).start()
+        uiHandler.postDelayed(hideHudTask, 5_000L)
+    }
+
+    private fun showQr(autoHideMs: Long = 18_000L) {
+        uiHandler.removeCallbacks(hideQrTask)
+        qrCard.visibility = View.VISIBLE
+        qrCard.animate().alpha(1f).setDuration(220).start()
+        if (autoHideMs > 0) uiHandler.postDelayed(hideQrTask, autoHideMs)
+    }
+
+    private fun toggleQr() {
+        if (qrCard.visibility == View.VISIBLE && qrCard.alpha > 0.5f) {
+            uiHandler.removeCallbacks(hideQrTask)
+            qrCard.animate().alpha(0f).setDuration(200).withEndAction { qrCard.visibility = View.GONE }.start()
+        } else {
+            showQr(autoHideMs = 30_000L)
+        }
+    }
+
+    private fun showToast(text: String) {
+        uiHandler.post {
+            uiHandler.removeCallbacks(hideToastTask)
+            toastPill.text = text
+            toastPill.visibility = View.VISIBLE
+            toastPill.animate().alpha(1f).setDuration(160).start()
+            uiHandler.postDelayed(hideToastTask, 2_400L)
+        }
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_LEFT -> {
+                if (hudBar.visibility == View.VISIBLE) { showHud(); return super.onKeyDown(keyCode, event) }
+                cyclePreset(-1)
+                return true
+            }
+            KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                if (hudBar.visibility == View.VISIBLE) { showHud(); return super.onKeyDown(keyCode, event) }
+                cyclePreset(1)
+                return true
+            }
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                if (hudBar.visibility == View.VISIBLE) { showHud(); return super.onKeyDown(keyCode, event) }
+                renderer.triggerGust(0.95f, if (state.wind >= 0f) 1f else -1f)
+                showToast("Wind gust")
+                return true
+            }
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_MENU -> {
+                showHud()
+                return true
+            }
+            KeyEvent.KEYCODE_DPAD_DOWN -> {
+                toggleQr()
+                return true
+            }
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                val nextBuildup = !state.autoBuildup
+                applyState(
+                    state.copy(
+                        autoBuildup = nextBuildup,
+                        autoBuildupStartedAt = if (nextBuildup) System.currentTimeMillis() else 0L,
+                    ),
+                    announce = false,
+                )
+                showToast(if (nextBuildup) "Blizzard Buildup started" else "Buildup paused")
+                return true
+            }
+            KeyEvent.KEYCODE_BACK -> {
+                if (hudBar.visibility == View.VISIBLE) {
+                    uiHandler.removeCallbacks(hideHudTask)
+                    hudBar.visibility = View.GONE
+                    return true
+                }
+                if (qrCard.visibility == View.VISIBLE) {
+                    uiHandler.removeCallbacks(hideQrTask)
+                    qrCard.visibility = View.GONE
+                    return true
+                }
+                val now = System.currentTimeMillis()
+                if (now - lastBackMs < 2000L) return super.onKeyDown(keyCode, event)
+                lastBackMs = now
+                showToast("Press Back again to exit")
+                return true
+            }
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        hideSystemUi()
+        glView.onResume()
+        if (state.audioEnabled) audioSynth.start()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        glView.onPause()
+        audioSynth.stop()
+    }
+
+    override fun onDestroy() {
+        uiHandler.removeCallbacksAndMessages(null)
+        webServer.stop()
+        audioSynth.stop()
+        rtspPlayer.release()
+        renderer.release()
+        super.onDestroy()
+    }
+
+    private fun hideSystemUi() {
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = (
+            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                or View.SYSTEM_UI_FLAG_FULLSCREEN
+                or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+            )
+    }
+
+    private fun buildQrCard(pin: String): LinearLayout {
+        qrImage = ImageView(this).apply {
+            background = pillBg(Color.parseColor("#F4F7FB"), Color.TRANSPARENT, dp(10))
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+        }
+        qrUrlText = TextView(this).apply {
+            setTextColor(Color.parseColor("#A6B4C4"))
+            textSize = 11f
+            typeface = Typeface.MONOSPACE
+            gravity = Gravity.CENTER
+        }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = pillBg(Color.parseColor("#D90D1117"), Color.parseColor("#2EFFFFFF"), dp(16))
+            addView(
+                TextView(context).apply {
+                    text = "Phone Setup & Remote"
+                    setTextColor(Color.parseColor("#F3F6FA"))
+                    textSize = 13f
+                    setTypeface(typeface, Typeface.BOLD)
+                    setPadding(0, 0, 0, dp(8))
+                },
+            )
+            addView(qrImage, LinearLayout.LayoutParams(dp(164), dp(164)))
+            addView(
+                qrUrlText,
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(8)
+                },
+            )
+            addView(
+                TextView(context).apply {
+                    text = "Down key toggles QR • PIN $pin"
+                    setTextColor(Color.parseColor("#E2A45B"))
+                    textSize = 10f
+                    setPadding(0, dp(4), 0, 0)
+                },
+            )
+        }
+    }
+
+    private fun buildHudBar(): LinearLayout {
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = pillBg(Color.parseColor("#D90D1117"), Color.parseColor("#2EFFFFFF"), dp(16))
+            visibility = View.GONE
+            alpha = 0f
+        }
+
+        fun addBtn(label: String, accent: Boolean = false, onClick: () -> Unit) {
+            val tv = TextView(this).apply {
+                text = label
+                textSize = 13f
+                setTextColor(if (accent) Color.parseColor("#17120B") else Color.parseColor("#F3F6FA"))
+                setTypeface(typeface, if (accent) Typeface.BOLD else Typeface.NORMAL)
+                setPadding(dp(14), dp(8), dp(14), dp(8))
+                isFocusable = true
+                isFocusableInTouchMode = true
+                val idleBg = pillBg(
+                    if (accent) Color.parseColor("#E2A45B") else Color.parseColor("#14FFFFFF"),
+                    Color.parseColor("#24FFFFFF"),
+                    dp(10),
+                )
+                val focusBg = pillBg(Color.parseColor("#E2A45B"), Color.parseColor("#FFFFFFFF"), dp(10))
+                background = idleBg
+                setOnFocusChangeListener { _, hasFocus ->
+                    background = if (hasFocus) focusBg else idleBg
+                    setTextColor(if (hasFocus || accent) Color.parseColor("#17120B") else Color.parseColor("#F3F6FA"))
+                    if (hasFocus) showHud()
+                }
+                setOnClickListener { onClick(); showHud() }
+            }
+            bar.addView(
+                tv,
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    setMargins(dp(4), 0, dp(4), 0)
+                },
+            )
+        }
+
+        SnowPresets.ALL.forEach { p ->
+            addBtn(p.shortLabel) { applyState(p.apply(state), announce = true) }
+        }
+        addBtn("Gust", accent = true) { renderer.triggerGust(0.95f, if (state.wind >= 0f) 1f else -1f) }
+        addBtn("Split") { applyState(state.copy(splitCompare = !state.splitCompare), announce = false) }
+        addBtn("Shader/Twin") { applyState(state.copy(engineMode = if (state.engineMode == "shader") "twin" else "shader"), announce = false) }
+        addBtn("Audio") { applyState(state.copy(audioEnabled = !state.audioEnabled), announce = false); showToast(if (state.audioEnabled) "Audio on" else "Audio muted") }
+        addBtn("Phone QR") { toggleQr() }
+        return bar
+    }
+
+    private fun pillBg(fill: Int, stroke: Int, radiusPx: Int): GradientDrawable =
+        GradientDrawable().apply {
+            setColor(fill)
+            cornerRadius = radiusPx.toFloat()
+            if (stroke != Color.TRANSPARENT) setStroke(dp(1), stroke)
+        }
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+}

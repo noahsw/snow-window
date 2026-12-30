@@ -1,0 +1,18 @@
+node_modules/
+data/
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+.DS_Store
+*.log
+
+# Android TV build outputs & binaries
+android-tv/.gradle/
+android-tv/local.properties
+android-tv/**/build/
+*.apk
+*.aab
+*.keystore
+*.jks

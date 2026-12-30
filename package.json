@@ -1,0 +1,17 @@
+{
+  "name": "snow-window",
+  "version": "1.0.0",
+  "description": "Real-time outdoor snow renderer and Sony TV projection studio for TP-Link Tapo 2K+ cameras",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "setup": "node scripts/setup.js",
+    "test": "node --test test/*.test.js",
+    "install-ffmpeg": "npm install --no-save ffmpeg-static"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "dependencies": {},
+  "license": "MIT"
+}
