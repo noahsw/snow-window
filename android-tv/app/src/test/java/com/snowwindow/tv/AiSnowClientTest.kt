@@ -41,6 +41,10 @@ class AiSnowClientTest {
                 assertTrue("Expected house and roof in $tod/$intensity", p.contains("house") && p.contains("roof"))
                 assertTrue("Expected tree and branch in $tod/$intensity", p.contains("tree") && p.contains("branch"))
                 assertFalse("Did not expect OLED jargon in $tod/$intensity", p.contains("oled"))
+                if (tod == "night") {
+                    assertTrue("Expected dark night sky in night/$intensity", p.contains("night sky") && p.contains("dark"))
+                    assertFalse("Did not expect luminous overcast in night/$intensity", p.contains("luminous overcast"))
+                }
             }
         }
     }
@@ -50,7 +54,7 @@ class AiSnowClientTest {
         val dp = AiSnowClient.DEPTH_MAP_PROMPT.lowercase()
         assertTrue("Expected grayscale depth map guidance", dp.contains("grayscale") && dp.contains("depth map"))
         assertTrue("Expected white foreground mapping", dp.contains("#ffffff") || dp.contains("pure white"))
-        assertTrue("Expected black far mapping", dp.contains("#000000") || dp.contains("pure black"))
+        assertTrue("Expected flat black clouds (#000000) guidance", dp.contains("#000000") && dp.contains("cloud"))
 
         val s0 = SnowState()
         assertTrue(s0.depthOcclusion)

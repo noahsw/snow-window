@@ -43,6 +43,10 @@ test('Day and Night prompts explicitly cover roofs/houses and trees without OLED
       assert.ok(p.includes('house') && p.includes('roof'), `Expected house/roof in ${tod}/${intensity}`);
       assert.ok(p.includes('tree') && p.includes('branch'), `Expected tree/branch in ${tod}/${intensity}`);
       assert.equal(p.includes('oled'), false, `Did not expect OLED jargon in ${tod}/${intensity}`);
+      if (tod === 'night') {
+        assert.ok(p.includes('night sky') && p.includes('dark'), `Expected dark night sky in night/${intensity}`);
+        assert.equal(p.includes('luminous overcast'), false, `Did not expect luminous overcast in night/${intensity}`);
+      }
     }
   }
 });
@@ -51,6 +55,6 @@ test('DEPTH_MAP_PROMPT specifies grayscale foreground-white depth map and genera
   const dp = DEPTH_MAP_PROMPT.toLowerCase();
   assert.ok(dp.includes('grayscale') && dp.includes('depth map'), 'Expected grayscale depth map guidance');
   assert.ok(dp.includes('#ffffff') || dp.includes('pure white'), 'Expected white foreground mapping');
-  assert.ok(dp.includes('#000000') || dp.includes('pure black'), 'Expected black far background mapping');
+  assert.ok(dp.includes('#000000') && dp.includes('cloud'), 'Expected flat black clouds (#000000) guidance');
   assert.equal(typeof generateDepthMap, 'function');
 });

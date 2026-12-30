@@ -292,7 +292,7 @@ class SnowRenderer(
         bindTex(0, bgTex[bgIdx], bgProg, "u_prevBg")
         bindTex(1, sourceTex, bgProg, "u_video")
         val resetNow = bgNeedsReset.getAndSet(false)
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(bgProg, "u_alpha"), if (resetNow) 1.0f else 0.015f)
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(bgProg, "u_alpha"), if (resetNow) 1.0f else 0.006f)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
         bgIdx = nextBg
 
@@ -327,10 +327,13 @@ class SnowRenderer(
         bindTex(2, snowTwinTex, compProg, "u_snowTwin")
         bindTex(3, snowTwinNightTex, compProg, "u_snowTwinNight")
         bindTex(4, baseSnapTex, compProg, "u_baseSnap")
+        bindTex(5, depthMapTex, compProg, "u_depthMap")
 
         GLES30.glUniform1i(GLES30.glGetUniformLocation(compProg, "u_engineMode"), if (st.engineMode == "shader") 1 else 0)
         GLES30.glUniform1i(GLES30.glGetUniformLocation(compProg, "u_hasTwin"), if (hasTwin) 1 else 0)
         GLES30.glUniform1i(GLES30.glGetUniformLocation(compProg, "u_hasNightTwin"), if (hasNightTwin) 1 else 0)
+        GLES30.glUniform1i(GLES30.glGetUniformLocation(compProg, "u_hasDepth"), if (hasDepthMap) 1 else 0)
+        GLES30.glUniform1i(GLES30.glGetUniformLocation(compProg, "u_depthOcclusion"), if (st.depthOcclusion) 1 else 0)
         GLES30.glUniform2f(GLES30.glGetUniformLocation(compProg, "u_resolution"), surfaceWidth.toFloat(), surfaceHeight.toFloat())
         GLES30.glUniform2f(GLES30.glGetUniformLocation(compProg, "u_uvScale"), uvMap[0], uvMap[1])
         GLES30.glUniform2f(GLES30.glGetUniformLocation(compProg, "u_uvOffset"), uvMap[2], uvMap[3])
@@ -704,7 +707,12 @@ uniform sampler2D u_prevBg;
 uniform sampler2D u_video;
 uniform float u_alpha;
 void main() {
-    outColor = vec4(mix(texture(u_prevBg, v_uv).rgb, texture(u_video, v_uv).rgb, u_alpha), 1.0);
+    vec3 prev = texture(u_prevBg, v_uv).rgb;
+    vec3 curr = texture(u_video, v_uv).rgb;
+    float diff = length(curr - prev);
+    float moving = smoothstep(0.06, 0.18, diff);
+    float a = (u_alpha >= 0.99) ? 1.0 : mix(u_alpha, u_alpha * 0.03, moving);
+    outColor = vec4(mix(prev, curr, a), 1.0);
 }
 """
 
@@ -718,10 +726,13 @@ uniform sampler2D u_bg;
 uniform sampler2D u_snowTwin;
 uniform sampler2D u_snowTwinNight;
 uniform sampler2D u_baseSnap;
+uniform sampler2D u_depthMap;
 
 uniform int u_engineMode;
 uniform int u_hasTwin;
 uniform int u_hasNightTwin;
+uniform int u_hasDepth;
+uniform int u_depthOcclusion;
 uniform vec2 u_resolution;
 uniform vec2 u_uvScale;
 uniform vec2 u_uvOffset;
@@ -789,29 +800,53 @@ void main() {
         return;
     }
 
-    // 9-tap soft-erosion motion cutout (suppresses tree-branch jitter)
+    // 9-tap coherent trimmed-mean + headlight/taillight spike cutout (solid cars, ignores swaying branches)
     float motion = 0.0;
     if (u_motionCutout > 0.01) {
-        vec2 ms = u_texelSize * 2.8;
+        vec2 ms = u_texelSize * 2.2;
         float sumD = 0.0;
-        float minD = 10.0;
+        float maxD = 0.0;
+        float hits = 0.0;
         for (int oy = -1; oy <= 1; oy++) {
             for (int ox = -1; ox <= 1; ox++) {
                 vec2 suv = clamp(uv + vec2(float(ox) * ms.x, float(oy) * ms.y), 0.0, 1.0);
                 float d = length(texture(u_video, suv).rgb - texture(u_bg, suv).rgb);
                 sumD += d;
-                minD = min(minD, d);
+                maxD = max(maxD, d);
+                hits += step(0.055, d);
             }
         }
-        float filtered = mix(sumD / 9.0, minD * 1.35, 0.48);
-        motion = smoothstep(0.08, 0.22, filtered) * u_motionCutout;
+        float trimmed = (sumD - maxD) / 8.0;
+        float coherence = smoothstep(2.0, 5.5, hits);
+        float lo = mix(0.14, 0.042, u_motionCutout);
+        float hi = mix(0.28, 0.115, u_motionCutout);
+        float enable = smoothstep(0.0, 0.15, u_motionCutout);
+        motion = smoothstep(lo, hi, trimmed) * coherence * enable;
+        vec3 bgCenter = texture(u_bg, uv).rgb;
+        float centerDiff = length(live - bgCenter);
+        float lumaJump = max(0.0, luma(live) - luma(bgCenter));
+        float lightSpike = smoothstep(0.18, 0.34, max(centerDiff, lumaJump * 1.4)) * enable;
+        motion = max(motion, lightSpike);
     }
 
+    // 5-tap dilated depth sky mask so open sky keeps the real live sky while tree tips & gables keep snow
+    float skyMask = 0.0;
+    if (u_hasDepth == 1 && u_depthOcclusion == 1) {
+        vec2 ds = u_texelSize * 3.0;
+        float d0 = luma(texture(u_depthMap, twinUv).rgb);
+        float d1 = luma(texture(u_depthMap, clamp(twinUv + vec2(ds.x, 0.0), 0.001, 0.999)).rgb);
+        float d2 = luma(texture(u_depthMap, clamp(twinUv - vec2(ds.x, 0.0), 0.001, 0.999)).rgb);
+        float d3 = luma(texture(u_depthMap, clamp(twinUv + vec2(0.0, ds.y), 0.001, 0.999)).rgb);
+        float d4 = luma(texture(u_depthMap, clamp(twinUv - vec2(0.0, ds.y), 0.001, 0.999)).rgb);
+        float maxDepth = max(d0, max(max(d1, d2), max(d3, d4)));
+        skyMask = (1.0 - smoothstep(0.02, 0.095, maxDepth)) * smoothstep(0.22, 0.42, uv.y);
+    }
+
+    vec3 liveAvg = blur5(u_video, uv, vec2(0.045));
     float drift = fbm(uv * vec2(7.5, 6.0) + vec2(2.1, 4.3));
     vec3 scene = live;
 
     if (u_engineMode == 0 && u_hasTwin == 1) {
-        vec3 liveAvg = blur5(u_video, uv, vec2(0.045));
         vec3 baseAvg = blur5(u_baseSnap, twinUv, vec2(0.045));
         vec3 dayTwin = texture(u_snowTwin, twinUv).rgb;
         vec3 nightFallback = dayTwin * mix(vec3(0.86, 0.92, 1.04), vec3(0.42, 0.50, 0.66), smoothstep(0.32, 0.62, luma(liveAvg)));
@@ -831,11 +866,13 @@ void main() {
             accum = smoothstep(thr - 0.19, thr + 0.19, u_groundSnow * 1.24 - 0.08);
             accum = mix(accum, smoothstep(0.0, 0.15, u_groundSnow), smoothstep(0.68, 0.85, u_groundSnow));
         }
-        accum *= (1.0 - motion * 0.92);
+        accum *= (1.0 - motion);
+        accum *= (1.0 - skyMask * 0.96);
+        float liveOverride = clamp(max(motion, skyMask * 0.96), 0.0, 1.0);
         float brightDay = smoothstep(0.28, 0.58, luma(liveAvg));
-        vec3 gradedBase = mix(live, live * vec3(0.32, 0.38, 0.54), u_nightBlend * 0.65 * brightDay);
+        vec3 gradedBase = mix(live, live * vec3(0.32, 0.38, 0.54), u_nightBlend * 0.65 * brightDay * (1.0 - liveOverride));
         scene = mix(gradedBase, adapted, accum);
-        scene = mix(scene, vec3(luma(scene)) * vec3(0.92, 0.97, 1.05), 0.18 * u_groundSnow * (1.0 - accum * 0.5));
+        scene = mix(scene, vec3(luma(scene)) * vec3(0.92, 0.97, 1.05), 0.18 * u_groundSnow * (1.0 - accum * 0.5) * (1.0 - liveOverride));
     } else {
         float lum = luma(live);
         float maxC = max(live.r, max(live.g, live.b));
@@ -859,20 +896,23 @@ void main() {
         float affinity = (ground * (0.58 + green * 0.65) + ledge * 0.96) * below * clamp(1.0 - sky * 0.95, 0.0, 1.0);
         float mask = smoothstep(0.58 - u_groundSnow * 0.66 - (drift - 0.5) * 0.30, 0.86 - u_groundSnow * 0.58, affinity * (0.55 + u_groundSnow * 0.65));
         mask = max(mask, smoothstep(0.18, 0.95, u_groundSnow) * green * below * (0.45 + drift * 0.55));
-        mask *= (1.0 - motion * 0.92);
+        mask *= (1.0 - motion);
+        mask *= (1.0 - skyMask * 0.96);
 
         vec3 snowShad = mix(vec3(0.57, 0.67, 0.82), vec3(0.11, 0.15, 0.24), u_nightBlend);
         vec3 snowLit = mix(vec3(0.95, 0.97, 1.0), vec3(0.42, 0.50, 0.64), u_nightBlend);
         vec3 snowCol = mix(snowShad, snowLit, smoothstep(0.08, 0.72, lum * 1.15));
         vec3 graded = mix(live, vec3(lum) * mix(vec3(0.91, 0.96, 1.05), vec3(0.36, 0.44, 0.64), u_nightBlend), 0.28 * u_groundSnow + 0.08 + u_nightBlend * 0.35);
         scene = mix(graded, snowCol, clamp(mask, 0.0, 0.94));
+        scene = mix(scene, live, motion);
     }
 
     if (u_haze > 0.005) {
         float hy = 1.0 - u_horizon;
         float band = exp(-pow((uv.y - hy) * 2.5, 2.0));
-        float amt = clamp((band * 0.78 + smoothstep(0.05, 0.95, uv.y) * 0.32) * u_haze * 0.70, 0.0, 0.75);
-        vec3 mistCol = mix(vec3(0.82, 0.87, 0.94), vec3(0.11, 0.15, 0.24), u_nightBlend * 0.92);
+        float localNight = max(u_nightBlend, smoothstep(0.34, 0.12, luma(liveAvg)));
+        float amt = clamp((band * 0.78 + smoothstep(0.05, 0.95, uv.y) * 0.14) * u_haze * 0.70 * (1.0 - skyMask * 0.65) * (1.0 - motion * 0.75), 0.0, 0.72);
+        vec3 mistCol = mix(vec3(0.82, 0.87, 0.94), vec3(0.08, 0.11, 0.18), localNight * 0.95);
         scene = mix(scene, mistCol, amt);
     }
 
@@ -1010,13 +1050,17 @@ void main() {
     if (a < 0.008) discard;
 
     vec2 mUv = clamp(v_screenUv * u_uvScale + u_uvOffset, 0.001, 0.999);
+    float sceneClose = 0.0;
     if (u_hasDepth == 1 && u_depthOcclusion == 1) {
         vec2 dUv = clamp(mUv + u_twinOffset, 0.001, 0.999);
-        float sceneClose = dot(texture(u_depthMap, dUv).rgb, vec3(0.299, 0.587, 0.114));
+        sceneClose = dot(texture(u_depthMap, dUv).rgb, vec3(0.299, 0.587, 0.114));
         float occ = smoothstep(-0.07, 0.07, v_depth - sceneClose * 0.88);
         a *= occ;
         if (a < 0.008) discard;
     }
+    float inSky = (u_hasDepth == 1 && u_depthOcclusion == 1)
+        ? (1.0 - smoothstep(0.02, 0.095, sceneClose)) * smoothstep(0.22, 0.42, mUv.y)
+        : 0.0;
 
     // 5-tap wide light spill so flakes flash warmly in porch lights & streetlamps and stay subtle against dark night sky
     vec2 sp = vec2(0.032, 0.045);
@@ -1030,9 +1074,9 @@ void main() {
         vec3 nC = texture(u_snowTwinNight, mUv).rgb;
         vec3 nSp = (texture(u_snowTwinNight, clamp(mUv + vec2(sp.x, 0.0), 0.001, 0.999)).rgb
                   + texture(u_snowTwinNight, clamp(mUv + vec2(-sp.x, 0.0), 0.001, 0.999)).rgb) * 0.5;
-        spill = mix(spill, nC * 0.55 + nSp * 0.45, u_nightBlend);
+        spill = mix(spill, nC * 0.55 + nSp * 0.45, u_nightBlend * 0.30 * (1.0 - inSky));
     } else if (u_hasTwin == 1 && u_nightBlend > 0.01) {
-        spill = mix(spill, texture(u_snowTwin, mUv).rgb * vec3(0.24, 0.30, 0.44), u_nightBlend);
+        spill = mix(spill, texture(u_snowTwin, mUv).rgb * vec3(0.24, 0.30, 0.44), u_nightBlend * 0.25 * (1.0 - inSky));
     }
 
     float lum = dot(spill, vec3(0.299, 0.587, 0.114));

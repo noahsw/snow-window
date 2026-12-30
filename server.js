@@ -711,10 +711,10 @@ function createApp(options = {}) {
           const luma = body.ambientLuma !== undefined && body.ambientLuma !== null && Number.isFinite(Number(body.ambientLuma))
             ? Number(body.ambientLuma)
             : 0.68;
-          if (luma < 0.22 && allTwins.day) {
+          if (luma < 0.12 && allTwins.day) {
             const p = path.join(dataDir, allTwins.day.snowFile);
             if (fs.existsSync(p)) { imageBuffer = fs.readFileSync(p); mimeType = allTwins.day.snowMime || mimeForFile(p); }
-          } else if (luma < 0.22 && allTwins.night) {
+          } else if (luma < 0.12 && allTwins.night) {
             const p = path.join(dataDir, allTwins.night.snowFile);
             if (fs.existsSync(p)) { imageBuffer = fs.readFileSync(p); mimeType = allTwins.night.snowMime || mimeForFile(p); }
           }

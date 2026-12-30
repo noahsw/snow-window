@@ -432,8 +432,8 @@ class TvWebServer(
                             ?: return sendJson(400, JSONObject().put("error", "Paste a Gemini (AIza...) or OpenAI (sk-...) key above first (or save one)."))
                     }
 
-                    // At night, prefer an existing Snow Twin (clearer roofs/trees/railings) before raw low-light capture
-                    val srcBytes: ByteArray = if (callbacks.getAmbientLuma() < 0.22f) {
+                    // In near-total darkness (< 0.12), fall back to an existing Snow Twin; Starlight night cams keep the live frame (dark sky, no AI clouds)
+                    val srcBytes: ByteArray = if (callbacks.getAmbientLuma() < 0.12f) {
                         val dayFile = File(context.filesDir, "snow-twin.img")
                         val nightFile = File(context.filesDir, "snow-twin-night.img")
                         when {

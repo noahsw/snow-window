@@ -26,11 +26,14 @@ uniform float u_alpha;
 void main() {
   vec3 prev = texture(u_prevBg, v_uv).rgb;
   vec3 curr = texture(u_video, v_uv).rgb;
-  outColor = vec4(mix(prev, curr, u_alpha), 1.0);
+  float diff = length(curr - prev);
+  float moving = smoothstep(0.06, 0.18, diff);
+  float a = (u_alpha >= 0.99) ? 1.0 : mix(u_alpha, u_alpha * 0.03, moving);
+  outColor = vec4(mix(prev, curr, a), 1.0);
 }
 `;
 
-// Program 2: Ground snow composite (Day/Night Twin or Multi-Scale Shader) + winter haze + window frost + split compare
+// Program 2: Ground snow composite (Day/Night Twin or Multi-Scale Shader) + depth-guided live sky + solid car cutout + haze + frost
 const COMPOSITE_FRAG_SRC = `#version 300 es
 precision highp float;
 in vec2 v_uv;
@@ -42,11 +45,14 @@ uniform sampler2D u_snowTwin;
 uniform sampler2D u_snowTwinNight;
 uniform sampler2D u_baseSnap;
 uniform sampler2D u_paintMask;
+uniform sampler2D u_depthMap;
 
 uniform int u_engineMode;     // 0 = twin, 1 = shader
 uniform int u_hasTwin;
 uniform int u_hasNightTwin;
 uniform int u_hasMask;
+uniform int u_hasDepth;
+uniform int u_depthOcclusion;
 uniform vec2 u_resolution;
 uniform vec2 u_uvScale;
 uniform vec2 u_uvOffset;
@@ -119,24 +125,33 @@ vec3 sampleBlur5(sampler2D tex, vec2 uv, vec2 spread) {
   return c;
 }
 
-// 9-tap (3x3) smoothed + soft-erosion neighbor gate: keeps people/cars crisp while rejecting fine tree-branch jitter
-float sampleMotionMask(vec2 uv) {
-  if (u_motionCutout <= 0.005) return 0.0;
-  vec2 s = u_texelSize * 2.8;
+// 9-tap coherent trimmed-mean + headlight/taillight spike cutout: keeps passing cars solid while rejecting 1-px swaying branches
+float sampleMotionMask(vec2 uv, vec3 liveColor) {
+  if (u_motionCutout <= 0.01) return 0.0;
+  vec2 s = u_texelSize * 2.2;
   float sumD = 0.0;
-  float minD = 10.0;
+  float maxD = 0.0;
+  float hits = 0.0;
   for (int oy = -1; oy <= 1; oy++) {
     for (int ox = -1; ox <= 1; ox++) {
       vec2 suv = clamp(uv + vec2(float(ox) * s.x, float(oy) * s.y), 0.0, 1.0);
       float d = length(texture(u_video, suv).rgb - texture(u_bg, suv).rgb);
       sumD += d;
-      minD = min(minD, d);
+      maxD = max(maxD, d);
+      hits += step(0.055, d);
     }
   }
-  float avgD = sumD / 9.0;
-  // Blend average with eroded minimum so isolated 1-pixel leaf flutter gets suppressed
-  float filtered = mix(avgD, minD * 1.35, 0.48);
-  return smoothstep(0.08, 0.22, filtered) * u_motionCutout;
+  float trimmed = (sumD - maxD) / 8.0;
+  float coherence = smoothstep(2.0, 5.5, hits);
+  float lo = mix(0.14, 0.042, u_motionCutout);
+  float hi = mix(0.28, 0.115, u_motionCutout);
+  float enable = smoothstep(0.0, 0.15, u_motionCutout);
+  float motion = smoothstep(lo, hi, trimmed) * coherence * enable;
+  vec3 bgCenter = texture(u_bg, uv).rgb;
+  float centerDiff = length(liveColor - bgCenter);
+  float lumaJump = max(0.0, luma(liveColor) - luma(bgCenter));
+  float lightSpike = smoothstep(0.18, 0.34, max(centerDiff, lumaJump * 1.4)) * enable;
+  return max(motion, lightSpike);
 }
 
 void main() {
@@ -159,15 +174,29 @@ void main() {
   float forceSnow = pMask.r;
   float forceClear = pMask.g;
 
-  float motionMask = sampleMotionMask(safeUv);
+  float motionMask = sampleMotionMask(safeUv, liveColor);
+  // 5-tap dilated depth sky mask so open sky keeps the real live night/day sky while tree tips & gables keep snow
+  float skyMask = 0.0;
+  if (u_hasDepth == 1 && u_depthOcclusion == 1) {
+    vec2 ds = u_texelSize * 3.0;
+    float d0 = luma(texture(u_depthMap, twinUv).rgb);
+    float d1 = luma(texture(u_depthMap, clamp(twinUv + vec2(ds.x, 0.0), 0.001, 0.999)).rgb);
+    float d2 = luma(texture(u_depthMap, clamp(twinUv - vec2(ds.x, 0.0), 0.001, 0.999)).rgb);
+    float d3 = luma(texture(u_depthMap, clamp(twinUv + vec2(0.0, ds.y), 0.001, 0.999)).rgb);
+    float d4 = luma(texture(u_depthMap, clamp(twinUv - vec2(0.0, ds.y), 0.001, 0.999)).rgb);
+    float maxDepth = max(d0, max(max(d1, d2), max(d3, d4)));
+    skyMask = (1.0 - smoothstep(0.02, 0.095, maxDepth)) * smoothstep(0.22, 0.42, safeUv.y);
+  }
+
+  vec2 wideSpread = vec2(0.045, 0.045);
+  vec3 liveAvg = sampleBlur5(u_video, safeUv, wideSpread);
+
   vec3 scene = liveColor;
   float driftNoise = fbm(safeUv * vec2(7.5, 6.0) + vec2(2.1, 4.3));
 
   if (u_engineMode == 0 && u_hasTwin == 1) {
     // --- AI SNOW TWIN MODE (Day + Night auto-crossfade) ---
     // Wide blurred illumination ratio between live video and base reference snapshot
-    vec2 wideSpread = vec2(0.045, 0.045);
-    vec3 liveAvg = sampleBlur5(u_video, safeUv, wideSpread);
     vec3 baseAvg = sampleBlur5(u_baseSnap, twinUv, wideSpread);
 
     vec3 dayTwin = texture(u_snowTwin, twinUv).rgb;
@@ -202,14 +231,16 @@ void main() {
 
     accum = clamp(accum + forceSnow * smoothstep(0.02, 0.4, u_groundSnow + 0.35), 0.0, 1.0);
     accum *= (1.0 - forceClear * 0.95);
-    accum *= (1.0 - motionMask * 0.92);
+    accum *= (1.0 - motionMask);
+    accum *= (1.0 - skyMask * 0.96);
 
+    float liveOverride = clamp(max(motionMask, skyMask * 0.96), 0.0, 1.0);
     float brightDay = smoothstep(0.28, 0.58, luma(liveAvg));
-    vec3 gradedBase = mix(liveColor, liveColor * vec3(0.32, 0.38, 0.54), u_nightBlend * 0.65 * brightDay);
+    vec3 gradedBase = mix(liveColor, liveColor * vec3(0.32, 0.38, 0.54), u_nightBlend * 0.65 * brightDay * (1.0 - liveOverride));
     scene = mix(gradedBase, adaptedTwin, accum);
 
     float bareLum = luma(scene);
-    vec3 winterTint = mix(scene, vec3(bareLum) * vec3(0.92, 0.97, 1.05), 0.18 * u_groundSnow * (1.0 - accum * 0.5));
+    vec3 winterTint = mix(scene, vec3(bareLum) * vec3(0.92, 0.97, 1.05), 0.18 * u_groundSnow * (1.0 - accum * 0.5) * (1.0 - liveOverride));
     scene = winterTint;
   } else {
     // --- MULTI-SCALE ZERO-API GPU SNOW SHADER MODE ---
@@ -264,7 +295,8 @@ void main() {
     float snowMask = clamp(max(coverage, dusting * 0.92), 0.0, 1.0);
     snowMask = clamp(snowMask + forceSnow * smoothstep(0.0, 0.3, u_groundSnow + 0.4), 0.0, 1.0);
     snowMask *= (1.0 - forceClear * 0.96);
-    snowMask *= (1.0 - motionMask * 0.92);
+    snowMask *= (1.0 - motionMask);
+    snowMask *= (1.0 - skyMask * 0.96);
 
     vec3 dayShadow = vec3(0.57, 0.67, 0.82);
     vec3 dayLit = vec3(0.95, 0.97, 1.0);
@@ -283,15 +315,16 @@ void main() {
     float gLum = luma(liveColor);
     vec3 gradedLive = mix(liveColor, vec3(gLum) * mix(vec3(0.91, 0.96, 1.05), vec3(0.36, 0.44, 0.64), u_nightBlend), 0.28 * u_groundSnow + 0.08 + u_nightBlend * 0.35);
     scene = mix(gradedLive, snowColor, snowMask * 0.94);
+    scene = mix(scene, liveColor, motionMask);
   }
 
   // --- Shared Winter Horizon Mist / Haze ---
   if (u_haze > 0.005) {
     float horizonY = 1.0 - u_horizon;
     float band = exp(-pow((safeUv.y - horizonY) * 2.5, 2.0));
-    float distHaze = smoothstep(0.05, 0.95, safeUv.y) * 0.35;
-    float hazeAmt = clamp((band * 0.78 + distHaze * 0.45) * u_haze * 0.72, 0.0, 0.78);
-    vec3 mistColor = mix(vec3(0.82, 0.87, 0.94), vec3(0.11, 0.15, 0.24), u_nightBlend * 0.92);
+    float localNight = max(u_nightBlend, smoothstep(0.34, 0.12, luma(liveAvg)));
+    float hazeAmt = clamp((band * 0.78 + smoothstep(0.05, 0.95, safeUv.y) * 0.14) * u_haze * 0.70 * (1.0 - skyMask * 0.65) * (1.0 - motionMask * 0.75), 0.0, 0.72);
+    vec3 mistColor = mix(vec3(0.82, 0.87, 0.94), vec3(0.08, 0.11, 0.18), localNight * 0.95);
     scene = mix(scene, mistColor, hazeAmt);
   }
 
@@ -446,13 +479,16 @@ void main() {
   vec3 bgU = texture(u_video, clamp(mUv + vec2(0.0, sp.y), 0.001, 0.999)).rgb;
   vec3 bgD = texture(u_video, clamp(mUv + vec2(0.0, -sp.y), 0.001, 0.999)).rgb;
   vec3 spill = bgC * 0.36 + (bgL + bgR + bgU + bgD) * 0.16;
+  float inSky = occActive > 0.5
+    ? (1.0 - smoothstep(0.02, 0.095, sceneClose)) * smoothstep(0.22, 0.42, mUv.y)
+    : 0.0;
   if (u_hasNightTwin == 1 && u_nightBlend > 0.01) {
     vec3 nC = texture(u_snowTwinNight, mUv).rgb;
     vec3 nSp = (texture(u_snowTwinNight, clamp(mUv + vec2(sp.x, 0.0), 0.001, 0.999)).rgb +
                 texture(u_snowTwinNight, clamp(mUv + vec2(-sp.x, 0.0), 0.001, 0.999)).rgb) * 0.5;
-    spill = mix(spill, nC * 0.55 + nSp * 0.45, u_nightBlend);
+    spill = mix(spill, nC * 0.55 + nSp * 0.45, u_nightBlend * 0.30 * (1.0 - inSky));
   } else if (u_hasTwin == 1 && u_nightBlend > 0.01) {
-    spill = mix(spill, texture(u_snowTwin, mUv).rgb * vec3(0.24, 0.30, 0.44), u_nightBlend);
+    spill = mix(spill, texture(u_snowTwin, mUv).rgb * vec3(0.24, 0.30, 0.44), u_nightBlend * 0.25 * (1.0 - inSky));
   }
   float localLum = dot(spill, vec3(0.299, 0.587, 0.114));
   float warmBias = clamp((spill.r - spill.b) * 1.65, 0.0, 1.0);
@@ -542,8 +578,8 @@ export class SnowWindowEngine {
 
     this.bgUniforms = this._getUniforms(this.bgProg, ['u_prevBg', 'u_video', 'u_alpha']);
     this.compUniforms = this._getUniforms(this.compProg, [
-      'u_video', 'u_bg', 'u_snowTwin', 'u_snowTwinNight', 'u_baseSnap', 'u_paintMask',
-      'u_engineMode', 'u_hasTwin', 'u_hasNightTwin', 'u_hasMask',
+      'u_video', 'u_bg', 'u_snowTwin', 'u_snowTwinNight', 'u_baseSnap', 'u_paintMask', 'u_depthMap',
+      'u_engineMode', 'u_hasTwin', 'u_hasNightTwin', 'u_hasMask', 'u_hasDepth', 'u_depthOcclusion',
       'u_resolution', 'u_uvScale', 'u_uvOffset', 'u_texelSize', 'u_twinOffset',
       'u_time', 'u_groundSnow', 'u_nightBlend', 'u_haze', 'u_frost', 'u_horizon',
       'u_motionCutout', 'u_lightingAdapt', 'u_splitCompare', 'u_splitPos',
@@ -1138,7 +1174,7 @@ export class SnowWindowEngine {
       gl.bindTexture(gl.TEXTURE_2D, this.videoTex);
       gl.uniform1i(this.bgUniforms.u_video, 1);
 
-      gl.uniform1f(this.bgUniforms.u_alpha, this.bgInitialized ? 0.015 : 1.0);
+      gl.uniform1f(this.bgUniforms.u_alpha, this.bgInitialized ? 0.006 : 1.0);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       this.bgIdx = nextIdx;
       this.bgInitialized = true;
@@ -1175,10 +1211,16 @@ export class SnowWindowEngine {
     gl.bindTexture(gl.TEXTURE_2D, this.paintMaskTex);
     gl.uniform1i(this.compUniforms.u_paintMask, 5);
 
+    gl.activeTexture(gl.TEXTURE6);
+    gl.bindTexture(gl.TEXTURE_2D, this.depthMapTex);
+    gl.uniform1i(this.compUniforms.u_depthMap, 6);
+
     gl.uniform1i(this.compUniforms.u_engineMode, this.state.engineMode === 'shader' ? 1 : 0);
     gl.uniform1i(this.compUniforms.u_hasTwin, this.hasTwin ? 1 : 0);
     gl.uniform1i(this.compUniforms.u_hasNightTwin, this.hasNightTwin ? 1 : 0);
     gl.uniform1i(this.compUniforms.u_hasMask, this.hasMask ? 1 : 0);
+    gl.uniform1i(this.compUniforms.u_hasDepth, this.hasDepthMap ? 1 : 0);
+    gl.uniform1i(this.compUniforms.u_depthOcclusion, this.state.depthOcclusion ? 1 : 0);
     gl.uniform2f(this.compUniforms.u_resolution, this.canvas.width, this.canvas.height);
     gl.uniform2f(this.compUniforms.u_uvScale, scale[0], scale[1]);
     gl.uniform2f(this.compUniforms.u_uvOffset, offset[0], offset[1]);
