@@ -11,7 +11,7 @@ class AutoCapturePolicyTest {
         val base = AutoCapturePolicy.StabilityState()
         val disabled = AutoCapturePolicy.evaluate(
             enabled = false,
-            isLiveTapo = true,
+            cameraLive = true,
             hasApiKey = true,
             hasDayTwin = false,
             hasNightTwin = false,
@@ -24,7 +24,7 @@ class AutoCapturePolicyTest {
 
         val noKey = AutoCapturePolicy.evaluate(
             enabled = true,
-            isLiveTapo = true,
+            cameraLive = true,
             hasApiKey = false,
             hasDayTwin = false,
             hasNightTwin = false,
@@ -41,7 +41,7 @@ class AutoCapturePolicyTest {
         val t0 = 1_000_000L
         val first = AutoCapturePolicy.evaluate(
             enabled = true,
-            isLiveTapo = true,
+            cameraLive = true,
             hasApiKey = true,
             hasDayTwin = false,
             hasNightTwin = false,
@@ -54,7 +54,7 @@ class AutoCapturePolicyTest {
 
         val tooSoon = AutoCapturePolicy.evaluate(
             enabled = true,
-            isLiveTapo = true,
+            cameraLive = true,
             hasApiKey = true,
             hasDayTwin = false,
             hasNightTwin = false,
@@ -67,7 +67,7 @@ class AutoCapturePolicyTest {
 
         val ready = AutoCapturePolicy.evaluate(
             enabled = true,
-            isLiveTapo = true,
+            cameraLive = true,
             hasApiKey = true,
             hasDayTwin = false,
             hasNightTwin = false,
@@ -84,7 +84,7 @@ class AutoCapturePolicyTest {
         val t0 = 2_000_000L
         val startNight = AutoCapturePolicy.evaluate(
             enabled = true,
-            isLiveTapo = true,
+            cameraLive = true,
             hasApiKey = true,
             hasDayTwin = true,
             hasNightTwin = false,
@@ -97,7 +97,7 @@ class AutoCapturePolicyTest {
 
         val duringCooldown = AutoCapturePolicy.evaluate(
             enabled = true,
-            isLiveTapo = true,
+            cameraLive = true,
             hasApiKey = true,
             hasDayTwin = true,
             hasNightTwin = false,
@@ -110,7 +110,7 @@ class AutoCapturePolicyTest {
 
         val afterCooldown = AutoCapturePolicy.evaluate(
             enabled = true,
-            isLiveTapo = true,
+            cameraLive = true,
             hasApiKey = true,
             hasDayTwin = true,
             hasNightTwin = false,
@@ -123,7 +123,7 @@ class AutoCapturePolicyTest {
 
         val capped = AutoCapturePolicy.evaluate(
             enabled = true,
-            isLiveTapo = true,
+            cameraLive = true,
             hasApiKey = true,
             hasDayTwin = false,
             hasNightTwin = false,
@@ -136,7 +136,7 @@ class AutoCapturePolicyTest {
 
         val bothExist = AutoCapturePolicy.evaluate(
             enabled = true,
-            isLiveTapo = true,
+            cameraLive = true,
             hasApiKey = true,
             hasDayTwin = true,
             hasNightTwin = true,

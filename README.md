@@ -1,8 +1,19 @@
 # Snow Window
 
-Turn a stationary **TP-Link Tapo 2K+ camera** (such as the Tapo C120) looking outside into a photorealistic, real-time **snow-covered window** on your **Sony TV** — either as a **standalone native Android TV app (no laptop needed)** or via the **web studio** over AirPlay 2 / Chrome Cast.
+Turn a **camera looking outside**, or just **one photo**, into a photorealistic, real-time **snow-covered window** on your TV — either as a **standalone native Android TV app (no laptop needed)** or via the **web studio** over AirPlay 2 / Chrome Cast.
 
 Zero npm runtime dependencies. OpenGL ES 3.0 / WebGL2 GPU rendering. Strict Bring-Your-Own-Key (BYOK) privacy with zero embedded secrets.
+
+---
+
+### What it can show
+
+- **Any camera with RTSP**, the video address many wired and plug-in cameras offer. Type the camera's address and the app looks for the video itself (Tapo, Reolink, Hikvision, Dahua, Amcrest, Axis, Uniview, Hanwha, Foscam, Ezviz, Eufy). For anything else, paste the whole `rtsp://` address. H.264 is the safest choice; H.265 depends on the TV.
+- **An old phone** running a camera app that offers RTSP.
+- **One photo.** No camera needed.
+- **The demo yard**, with nothing to set up.
+
+No camera yet? A wired [TP-Link Tapo](https://www.tapo.com/) is a good inexpensive choice, and is what this is built and tested with. Most battery cameras have no RTSP, and neither do Ring, Nest, Arlo or Blink. Encrypted `rtsps://` addresses, camera passwords containing `@`, and USB webcams on the TV are not supported.
 
 ---
 
@@ -10,7 +21,7 @@ Zero npm runtime dependencies. OpenGL ES 3.0 / WebGL2 GPU rendering. Strict Brin
 
 Built specifically for **Sony Bravia 4K UR2** (Android TV 9 / API 28) and **Sony XR-55A80J OLED** (Google TV / API 29+) — and any Android TV / Google TV running Android 8.0+ (API 26+):
 
-- **Hardware RTSP Decoding:** `Media3 ExoPlayer` decodes the Tapo C120's H.264 stream over TCP straight into an OpenGL `SurfaceTexture` (near-zero CPU copy), with **automatic `stream1 → stream2` fallback** after 3 failed attempts when dual Sony TVs share one camera.
+- **Hardware RTSP Decoding:** `Media3 ExoPlayer` decodes the camera's stream over TCP straight into an OpenGL `SurfaceTexture` (near-zero CPU copy), with **automatic fallback to the camera's smaller video** after 3 failed attempts, for example when two TVs share one camera (for makes whose smaller video is known).
 - **1080p → Sony X1/XR 4K Upscale:** OpenGL ES 3.0 composite shader with aspect-ratio cover UV cropping + **3,200 tumbling, wind-swirled instanced snowflakes** in a single draw call (velocity-aligned shutter motion blur, power-law depth stratification with soft near-lens bokeh, 5-tap wide porch-light/streetlight halos, muted dark night sky) + optional **3D depth map occlusion** + crystalline window frost.
 - **Day + Night Snow Twins & Native Screensaver:** Supports separate Day and Night Snow Twin slots (`auto` / `day` / `night` crossfade), **persistent `state.json`** across TV restarts, and a native **`DreamService` screensaver** selectable under **Settings → System → Ambient Mode / Screen Saver → Snow Window**.
 - **No Typing Passwords With a TV Remote:** Serves a mobile setup & couch remote with **live Server-Sent Events (SSE)** sync, **QR code + 4-digit Pairing PIN** (`PinGuard` constant-time checks with 60s per-IP lockout after 6 wrong attempts, HTTP `429`), and D-pad **New PIN** rotation.
@@ -33,7 +44,7 @@ Built specifically for **Sony Bravia 4K UR2** (Android TV 9 / API 28) and **Sony
 4. Launch **Snow Window** from your Sony TV app row (or choose **Snow Window** as your Sony TV Screensaver under **Settings → System → Ambient Mode / Screen Saver**).
 5. Set it up from your phone in three steps:
    1. **Scan the code** on the TV.
-   2. **Choose your view:** your own camera or the demo yard. For a Tapo camera, the address is under *Device Info* and the user name and password are under *Advanced Settings → Camera Account* in the Tapo app.
+   2. **Choose your view:** a camera, a photo or the demo yard. A photo is cropped to the TV's shape on your phone and kept on the TV. Its snowy pictures are separate from the camera's, so you can switch back and forth. For a Tapo camera, the address is under *Device Info* and the user name and password are under *Advanced Settings → Camera Account* in the Tapo app.
    3. **Make it snow:** paste a Gemini or OpenAI key and tap once. The TV makes the snowy picture and the depth picture. If you let it keep the key, it makes the matching night (or day) picture by itself later.
 
 ### Everyday Use
@@ -72,7 +83,7 @@ Open:
 - **Clean Fullscreen Sony TV View:** `http://<your-computer-ip>:3456/tv`
 - **Phone Couch Remote:** `http://<your-computer-ip>:3456/remote`
 
-Optional Tapo RTSP bridge on laptop (**zero-CPU H.264 fragmented MP4 passthrough** over `/ws/fmp4` + MSE with MJPEG fallback, plus automatic `stream1 → stream2` dual-TV fallback):
+Optional camera (RTSP) bridge on laptop (**zero-CPU H.264 fragmented MP4 passthrough** over `/ws/fmp4` + MSE with MJPEG fallback, plus automatic `stream1 → stream2` dual-TV fallback):
 ```bash
 npm run install-ffmpeg   # or: brew install ffmpeg
 ```
@@ -81,7 +92,7 @@ npm run install-ffmpeg   # or: brew install ffmpeg
 
 ## How the 1-Image AI Snow Twin & 3D Depth Occlusion Work (v1.4.0)
 
-Since a mounted Tapo C120 stays pointed at the same scene, you only generate **one** camera-locked snowy photo per lighting slot (**Day Twin**, plus an optional **Night Twin** for darker evening lighting) using **`gemini-nano-banana-3` (native 2K 16:9, falling back to `gemini-nano-banana-2.1` / `gemini-2.5-flash-image`)** or **`gpt-image-2.6-sunburst` (high quality, falling back to `gpt-image-2.6-flare`)**. Before you generate a Snow Twin, the app displays your **clean live camera video with falling snow and optional frost**. You can also generate an optional **1-click 3D Depth Map** (`1K` / `medium` quality, ~3¢ via Nano Banana 3) so distant snow falls *behind* trees, houses, and railings while close flakes drift in front — and open sky shows the **real live night/day sky** cleanly through. The slot defaults to **Auto** (matches current brightness automatically), both the Web Studio and TV phone companion display live previews, and optional **Auto-Capture** (off by default) can fill a missing Day or Night slot after 5 continuous minutes of steady lighting with a **hard lifetime cap of 2 images total** (~5¢ each):
+Since a mounted camera stays pointed at the same scene, you only generate **one** camera-locked snowy photo per lighting slot (**Day Twin**, plus an optional **Night Twin** for darker evening lighting) using **`gemini-nano-banana-3` (native 2K 16:9, falling back to `gemini-nano-banana-2.1` / `gemini-2.5-flash-image`)** or **`gpt-image-2.6-sunburst` (high quality, falling back to `gpt-image-2.6-flare`)**. Before you generate a Snow Twin, the app displays your **clean live camera video with falling snow and optional frost**. You can also generate an optional **1-click 3D Depth Map** (`1K` / `medium` quality, ~3¢ via Nano Banana 3) so distant snow falls *behind* trees, houses, and railings while close flakes drift in front — and open sky shows the **real live night/day sky** cleanly through. The slot defaults to **Auto** (matches current brightness automatically), both the Web Studio and TV phone companion display live previews, and optional **Auto-Capture** (off by default) can fill a missing Day or Night slot after 5 continuous minutes of steady lighting with a **hard lifetime cap of 2 images total** (~5¢ each):
 - **Real-time lighting tracking & tumbling light-cone snow:** Compares live camera brightness/color against the base snapshot with highlight protection so clouds, dusk, and headlights tint the snow naturally — while falling irregular snow clumps swirl in coherent wind eddies, streak along their velocity vector, glow warmly inside 5-tap porch-light/streetlight spill cones, and stay subtle against dark night skies.
 - **3D depth map occlusion & live sky preservation (optional):** Pixel-aligned grayscale depth map (`white = close foreground`, `black = flat solid open sky`) softly occludes distant snow layers behind nearby roofs, branches, and railings while preserving the real live dark sky at night (toggleable in both TV phone companion and Web Studio).
 - **Camera stability & alignment:** Periodic brightness-invariant Sobel edge NCC alignment auto-corrects micro-shifts (`±3px` sub-pixel UV offset) during daylight so your Snow Twin stays locked onto the live scene.

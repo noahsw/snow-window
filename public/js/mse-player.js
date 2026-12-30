@@ -1,6 +1,6 @@
 // Zero-CPU H.264 fragmented MP4 MSE player fed from /ws/fmp4
 
-export class MseTapoPlayer {
+export class MseCameraPlayer {
   constructor({ onVideoReady, onError } = {}) {
     this.onVideoReady = onVideoReady || (() => {});
     this.onError = onError || (() => {});
@@ -20,7 +20,7 @@ export class MseTapoPlayer {
 
   start() {
     if (this.active) return;
-    if (!MseTapoPlayer.isSupported()) {
+    if (!MseCameraPlayer.isSupported()) {
       this.onError(new Error('MediaSource Extensions unavailable in this browser.'));
       return;
     }

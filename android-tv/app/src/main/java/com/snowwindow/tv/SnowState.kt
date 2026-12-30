@@ -1,10 +1,9 @@
 package com.snowwindow.tv
 
 import org.json.JSONObject
-import java.net.URLEncoder
 
 data class SnowState(
-    val source: String = "demo",          // "demo" | "tapo"
+    val source: String = "demo",          // "demo" | "camera" | "photo"
     val engineMode: String = "twin",      // "twin" | "shader"
     val nightMode: String = "auto",       // "auto" | "day" | "night"
     val preset: String = "cozy",          // "flurries" | "cozy" | "storm" | "buildup" | "morning" | "custom"
@@ -49,7 +48,11 @@ data class SnowState(
         fun optUnit(name: String, fallback: Float): Float =
             if (patch.has(name) && !patch.isNull(name)) patch.optDouble(name, fallback.toDouble()).toFloat().coerceIn(0f, 1f) else fallback
 
-        val newSource = patch.optString("source", source).let { if (it == "tapo" || it == "demo") it else source }
+        val newSource = when (val s = patch.optString("source", source)) {
+            "tapo" -> "camera" // saved by versions before 1.6
+            in SOURCES -> s
+            else -> source
+        }
         val newEngine = "twin"
         val newNight = patch.optString("nightMode", nightMode).let { if (it in setOf("auto", "day", "night")) it else nightMode }
         val newPreset = patch.optString("preset", preset).let {
@@ -135,6 +138,7 @@ data class SnowState(
 
     companion object {
         const val CURRENT_SCHEMA_VERSION = 3
+        private val SOURCES = setOf("demo", "camera", "photo")
 
         fun migrateLegacyState(
             loaded: SnowState,
@@ -186,35 +190,6 @@ object SnowPresets {
     )
 
     fun byId(id: String): SnowPreset? = ALL.find { it.id == id }
-}
-
-data class TapoConfig(
-    val host: String = "",
-    val port: Int = 554,
-    val username: String = "",
-    val password: String = "",
-    val stream: String = "stream1",
-    val autoFallbackSubstream: Boolean = true,
-) {
-    fun buildRtspUrl(overrideStream: String? = null): String {
-        val cleanHost = host.trim()
-        val chosen = overrideStream ?: stream
-        val cleanStream = if (chosen == "stream2") "stream2" else "stream1"
-        val auth = if (username.isNotBlank()) {
-            val u = URLEncoder.encode(username.trim(), "UTF-8").replace("+", "%20")
-            val p = URLEncoder.encode(password, "UTF-8").replace("+", "%20")
-            "$u:$p@"
-        } else ""
-        return "rtsp://$auth$cleanHost:$port/$cleanStream"
-    }
-
-    fun redactedUrl(overrideStream: String? = null): String {
-        if (host.isBlank()) return ""
-        val chosen = overrideStream ?: stream
-        val cleanStream = if (chosen == "stream2") "stream2" else "stream1"
-        val auth = if (username.isNotBlank()) "${username.trim()}:***@" else ""
-        return "rtsp://$auth${host.trim()}:$port/$cleanStream"
-    }
 }
 
 object SecretUtils {

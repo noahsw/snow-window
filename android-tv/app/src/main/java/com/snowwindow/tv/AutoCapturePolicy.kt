@@ -73,7 +73,7 @@ object AutoCapturePolicy {
 
     fun evaluate(
         enabled: Boolean,
-        isLiveTapo: Boolean,
+        cameraLive: Boolean,
         hasApiKey: Boolean,
         hasDayTwin: Boolean,
         hasNightTwin: Boolean,
@@ -82,7 +82,7 @@ object AutoCapturePolicy {
         nowMs: Long,
         prev: StabilityState,
     ): Decision {
-        if (!enabled || !isLiveTapo || !hasApiKey) {
+        if (!enabled || !cameraLive || !hasApiKey) {
             return Decision(null, prev.copy(steadySlot = null, steadySinceMs = 0L))
         }
         if (hasDayTwin && hasNightTwin) {

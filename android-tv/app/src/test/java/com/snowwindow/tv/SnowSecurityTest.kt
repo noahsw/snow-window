@@ -29,8 +29,8 @@ class SnowSecurityTest {
     }
 
     @Test
-    fun tapoConfigEncodesAndRedactsSafely() {
-        val cfg = TapoConfig(host = "192.168.1.25", username = "snowcam", password = "p@ss word!", stream = "stream1")
+    fun cameraConfigEncodesAndRedactsSafely() {
+        val cfg = CameraConfig(host = "192.168.1.25", username = "snowcam", password = "p@ss word!")
         assertTrue(cfg.buildRtspUrl().startsWith("rtsp://snowcam:"))
         assertFalse(cfg.redactedUrl().contains("p@ss"))
         assertTrue(cfg.redactedUrl().contains("***@192.168.1.25:554/stream1"))

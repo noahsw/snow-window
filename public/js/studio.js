@@ -1,7 +1,7 @@
 import { SnowWindowEngine } from './snow-engine.js';
 import { WinterAudioEngine } from './audio.js';
 import { MaskPainter } from './mask-painter.js';
-import { MseTapoPlayer } from './mse-player.js';
+import { MseCameraPlayer } from './mse-player.js';
 import { PRESET_LIST, AI_SNOW_PROMPT } from './presets.js';
 
 const CAST_GUIDES = {
@@ -175,14 +175,14 @@ function updateStatusBadge() {
   const text = $('statusText');
   const srcMap = {
     demo: 'Demo Yard',
-    tapo: cameraStatus.status === 'live' ? `Tapo Live (${cameraStatus.fps} fps)` : `Tapo ${cameraStatus.status}`,
+    camera: cameraStatus.status === 'live' ? `Camera live (${cameraStatus.fps} fps)` : `Camera ${cameraStatus.status}`,
     webcam: 'Webcam',
     upload: 'Local File',
   };
   text.textContent = `${srcMap[state.source] || state.source} · AI Twin · ${currentFps || '--'} fps`;
 
   dot.classList.remove('is-warn', 'is-err');
-  if (state.source === 'tapo') {
+  if (state.source === 'camera') {
     if (cameraStatus.status === 'error') dot.classList.add('is-err');
     else if (cameraStatus.status !== 'live') dot.classList.add('is-warn');
   }
@@ -240,33 +240,33 @@ function renderUiFromState() {
   document.querySelectorAll('#sourceSeg .seg-btn').forEach((btn) => {
     btn.classList.toggle('is-active', btn.dataset.src === state.source);
   });
-  $('tapoPanel').classList.toggle('hidden', state.source !== 'tapo' && state.source !== 'demo');
+  $('cameraPanel').classList.toggle('hidden', state.source !== 'camera' && state.source !== 'demo');
   $('uploadPanel').classList.toggle('hidden', state.source !== 'upload');
 
   updateStatusBadge();
 }
 
 function renderCameraStatus() {
-  const box = $('tapoStatusBox');
+  const box = $('cameraStatusBox');
   const ffBox = $('ffmpegCallout');
   if (cameraStatus.ffmpegAvailable) {
     ffBox.className = 'callout is-ok';
     ffBox.innerHTML = `<strong>ffmpeg ready</strong> — local RTSP bridge available.`;
   } else {
     ffBox.className = 'callout is-warn';
-    ffBox.innerHTML = `<strong>ffmpeg not installed yet.</strong> To connect a live Tapo RTSP stream, run <code>npm run install-ffmpeg</code> (or <code>brew install ffmpeg</code> on Mac).`;
+    ffBox.innerHTML = `<strong>ffmpeg not installed yet.</strong> To connect a live camera, run <code>npm run install-ffmpeg</code> (or <code>brew install ffmpeg</code> on Mac).`;
   }
 
   box.className = 'callout';
   if (cameraStatus.status === 'live') {
     box.classList.add('is-ok');
-    box.textContent = `Live from ${cameraStatus.host || 'Tapo'} (${cameraStatus.stream}) at ${cameraStatus.fps} fps`;
+    box.textContent = `Live from ${cameraStatus.host || 'your camera'}${cameraStatus.ownPath ? '' : ` (${cameraStatus.stream})`} at ${cameraStatus.fps} fps`;
   } else if (cameraStatus.status === 'connecting' || cameraStatus.status === 'reconnecting') {
     box.classList.add('is-warn');
-    box.textContent = `${cameraStatus.status === 'reconnecting' ? 'Reconnecting' : 'Connecting'} to ${cameraStatus.redactedUrl || 'Tapo camera'}…`;
+    box.textContent = `${cameraStatus.status === 'reconnecting' ? 'Reconnecting' : 'Connecting'} to ${cameraStatus.redactedUrl || 'your camera'}…`;
   } else if (cameraStatus.status === 'error') {
     box.classList.add('is-warn');
-    box.textContent = cameraStatus.lastError || 'Could not connect to Tapo stream.';
+    box.textContent = cameraStatus.lastError || 'Could not connect to the camera.';
   } else {
     box.textContent = cameraStatus.lastError
       ? `Disconnected (${cameraStatus.lastError})`
@@ -480,14 +480,14 @@ async function reloadTwinAssets() {
 }
 
 function syncMsePlayer() {
-  const wantMse = state.source === 'tapo' && cameraStatus.transport === 'fmp4' && MseTapoPlayer.isSupported();
+  const wantMse = state.source === 'camera' && cameraStatus.transport === 'fmp4' && MseCameraPlayer.isSupported();
   if (wantMse) {
     if (!msePlayer) {
-      msePlayer = new MseTapoPlayer({
-        onVideoReady: (video) => engine.setTapoVideoElement(video),
+      msePlayer = new MseCameraPlayer({
+        onVideoReady: (video) => engine.setCameraVideoElement(video),
         onError: () => {
           if (msePlayer) { msePlayer.stop(); msePlayer = null; }
-          engine.setTapoVideoElement(null);
+          engine.setCameraVideoElement(null);
         },
       });
       msePlayer.start();
@@ -495,7 +495,7 @@ function syncMsePlayer() {
   } else if (msePlayer) {
     msePlayer.stop();
     msePlayer = null;
-    engine.setTapoVideoElement(null);
+    engine.setCameraVideoElement(null);
   }
 }
 
@@ -599,7 +599,7 @@ function handleBinaryFrame(blob) {
     pendingBlob = null;
     try {
       const bitmap = await createImageBitmap(next);
-      engine.pushTapoBitmap(bitmap);
+      engine.pushCameraBitmap(bitmap);
     } catch {
       // Skip malformed frame
     }
@@ -879,17 +879,17 @@ function wireEvents() {
     });
   });
 
-  // Tapo connect / disconnect
-  $('tapoConnectBtn').addEventListener('click', async () => {
+  // Camera connect / disconnect
+  $('cameraConnectBtn').addEventListener('click', async () => {
     const payload = {
-      host: $('tapoHost').value.trim(),
-      username: $('tapoUser').value.trim(),
-      password: $('tapoPass').value,
-      stream: $('tapoStream').value,
-      port: Number($('tapoPort').value) || 554,
-      fps: Number($('tapoFps').value) || 24,
-      transport: $('tapoTransport').value || 'fmp4',
-      autoFallbackSubstream: $('tapoAutoFallback').checked,
+      host: $('cameraHost').value.trim(),
+      username: $('cameraUser').value.trim(),
+      password: $('cameraPass').value,
+      stream: $('cameraStream').value,
+      port: Number($('cameraPort').value) || 554,
+      fps: Number($('cameraFps').value) || 24,
+      transport: $('cameraTransport').value || 'fmp4',
+      autoFallbackSubstream: $('cameraAutoFallback').checked,
     };
     const res = await fetch('/api/camera/connect', {
       method: 'POST',
@@ -900,11 +900,11 @@ function wireEvents() {
     cameraStatus = status;
     syncMsePlayer();
     renderCameraStatus();
-    if (!res.ok) showToast(status.lastError || 'Tapo connect error');
+    if (!res.ok) showToast(status.lastError || 'Could not connect to the camera');
     else showToast(`Connecting via ${payload.transport === 'fmp4' ? 'H.264 zero-CPU' : 'MJPEG'}…`);
   });
 
-  $('tapoDisconnectBtn').addEventListener('click', async () => {
+  $('cameraDisconnectBtn').addEventListener('click', async () => {
     const res = await fetch('/api/camera/disconnect', { method: 'POST' });
     cameraStatus = await res.json();
     syncMsePlayer();

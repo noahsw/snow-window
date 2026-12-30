@@ -14,7 +14,7 @@ object PlainWords {
                 status == "error" -> lastError
                 "401" in e || "unauthorized" in e || "authentic" in e ->
                     "Your camera didn't accept that user name and password."
-                "404" in e || "not found" in e -> "Your camera answered, but not with a picture this app can use."
+                "404" in e || "not found" in e -> "Your camera answered, but its video isn't at that address. Check the part after the slash."
                 else -> "Can't reach your camera. Is it plugged in and on the same Wi-Fi? Still trying."
             }
         }

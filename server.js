@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
 const { WebSocketServer } = require('./lib/ws');
-const { TapoStreamManager } = require('./lib/tapo');
+const { CameraStreamManager } = require('./lib/camera');
 const { getLanAddresses, discoverTvDevices } = require('./lib/discovery');
 const { generateQrSvg } = require('./lib/qr');
 const { generateSnowTwin, generateDepthMap, validateApiKey } = require('./lib/ai-snow');
@@ -39,7 +39,7 @@ function loadEnvFile(envPath) {
 loadEnvFile(path.join(ROOT_DIR, '.env'));
 
 const DEFAULT_STATE = {
-  source: 'demo',          // 'demo' | 'tapo' | 'webcam' | 'upload'
+  source: 'demo',          // 'demo' | 'camera' | 'webcam' | 'upload'
   engineMode: 'twin',      // 'twin' | 'shader'
   preset: 'cozy',          // 'flurries' | 'cozy' | 'storm' | 'buildup' | 'morning' | 'custom'
   groundSnow: 0.78,        // 0..1
@@ -65,7 +65,7 @@ const DEFAULT_STATE = {
   depthOcclusion: true,
 };
 
-const VALID_SOURCES = new Set(['demo', 'tapo', 'webcam', 'upload']);
+const VALID_SOURCES = new Set(['demo', 'camera', 'webcam', 'upload']);
 const VALID_ENGINES = new Set(['twin']);
 const VALID_PRESETS = new Set(['flurries', 'cozy', 'storm', 'buildup', 'morning', 'custom']);
 const VALID_NIGHT_MODES = new Set(['auto', 'day', 'night']);
@@ -95,7 +95,9 @@ function sanitizeStateUpdate(current, patch) {
   const next = { ...current };
   if (!patch || typeof patch !== 'object') return next;
 
-  if (typeof patch.source === 'string' && VALID_SOURCES.has(patch.source)) next.source = patch.source;
+  // Older versions saved the camera as 'tapo'
+  const source = patch.source === 'tapo' ? 'camera' : patch.source;
+  if (typeof source === 'string' && VALID_SOURCES.has(source)) next.source = source;
   if (typeof patch.engineMode === 'string' && VALID_ENGINES.has(patch.engineMode)) next.engineMode = patch.engineMode;
   if (typeof patch.preset === 'string' && VALID_PRESETS.has(patch.preset)) next.preset = patch.preset;
   if (typeof patch.nightMode === 'string' && VALID_NIGHT_MODES.has(patch.nightMode)) next.nightMode = patch.nightMode;
@@ -359,7 +361,7 @@ function createApp(options = {}) {
 
   let state = loadState();
   const vault = new SecretVault(dataDir);
-  const tapo = new TapoStreamManager();
+  const camera = new CameraStreamManager();
   const mjpegClients = new Set();
   const fmp4HttpClients = new Set();
 
@@ -460,8 +462,8 @@ function createApp(options = {}) {
           studioUrl,
           tvQrSvg: safeQrSvg(tvUrl),
           remoteQrSvg: safeQrSvg(remoteUrl),
-          ffmpegAvailable: Boolean(tapo.refreshFfmpeg()),
-          ffmpegPath: tapo.ffmpegPath,
+          ffmpegAvailable: Boolean(camera.refreshFfmpeg()),
+          ffmpegPath: camera.ffmpegPath,
           isLoopback: isLoopbackRequest(req),
           aiSecrets,
           geminiConfigured: aiSecrets.gemini.configured,
@@ -484,15 +486,15 @@ function createApp(options = {}) {
       }
 
       if (pathname === '/api/camera/status' && method === 'GET') {
-        return sendJson(res, 200, tapo.getStatus());
+        return sendJson(res, 200, camera.getStatus());
       }
 
       if (pathname === '/api/camera/connect' && method === 'POST') {
         const body = await readJsonBody(req);
-        const status = tapo.connect(body);
+        const status = camera.connect(body);
         wss.broadcastJson({ type: 'cameraStatus', status });
         if (status.status !== 'error') {
-          state = sanitizeStateUpdate(state, { source: 'tapo' });
+          state = sanitizeStateUpdate(state, { source: 'camera' });
           saveState();
           wss.broadcastJson({ type: 'state', state });
         }
@@ -500,19 +502,19 @@ function createApp(options = {}) {
       }
 
       if (pathname === '/api/camera/disconnect' && method === 'POST') {
-        tapo.disconnect();
-        const status = tapo.getStatus();
+        camera.disconnect();
+        const status = camera.getStatus();
         wss.broadcastJson({ type: 'cameraStatus', status });
         return sendJson(res, 200, status);
       }
 
       if (pathname === '/api/snapshot.jpg' && method === 'GET') {
-        if (tapo.latestFrame) {
+        if (camera.latestFrame) {
           res.writeHead(200, {
             'Content-Type': 'image/jpeg',
             'Cache-Control': 'no-store',
           });
-          res.end(tapo.latestFrame);
+          res.end(camera.latestFrame);
           return;
         }
         return sendFile(res, demoClearFile, 'no-store');
@@ -527,8 +529,8 @@ function createApp(options = {}) {
         });
         const client = { res };
         mjpegClients.add(client);
-        if (tapo.latestFrame) {
-          writeMjpegFrame(res, tapo.latestFrame);
+        if (camera.latestFrame) {
+          writeMjpegFrame(res, camera.latestFrame);
         }
         req.on('close', () => {
           mjpegClients.delete(client);
@@ -545,8 +547,8 @@ function createApp(options = {}) {
         });
         const client = { res };
         fmp4HttpClients.add(client);
-        if (tapo.latestFmp4Init) {
-          try { res.write(tapo.latestFmp4Init); } catch {}
+        if (camera.latestFmp4Init) {
+          try { res.write(camera.latestFmp4Init); } catch {}
         }
         req.on('close', () => {
           fmp4HttpClients.delete(client);
@@ -588,8 +590,8 @@ function createApp(options = {}) {
           slot,
           snowBuffer: snow.buffer,
           snowMime: snow.mimeType,
-          baseBuffer: base ? base.buffer : tapo.latestFrame,
-          baseMime: base ? base.mimeType : (tapo.latestFrame ? 'image/jpeg' : null),
+          baseBuffer: base ? base.buffer : camera.latestFrame,
+          baseMime: base ? base.mimeType : (camera.latestFrame ? 'image/jpeg' : null),
           intensity: body.intensity || 'custom',
           source: 'upload',
         });
@@ -605,7 +607,7 @@ function createApp(options = {}) {
           : 0.68;
         const slot = rawSlot === 'auto' ? (luma < 0.30 ? 'night' : 'day') : normalizeSlot(rawSlot);
         const snap = body.snapshotDataUrl ? parseDataUrl(body.snapshotDataUrl) : null;
-        let imageBuffer = snap ? snap.buffer : tapo.latestFrame;
+        let imageBuffer = snap ? snap.buffer : camera.latestFrame;
         let mimeType = snap ? snap.mimeType : 'image/jpeg';
 
         if (!imageBuffer && fs.existsSync(demoClearFile)) {
@@ -719,8 +721,8 @@ function createApp(options = {}) {
             if (fs.existsSync(p)) { imageBuffer = fs.readFileSync(p); mimeType = allTwins.night.snowMime || mimeForFile(p); }
           }
         }
-        if (!imageBuffer && tapo.latestFrame) {
-          imageBuffer = tapo.latestFrame;
+        if (!imageBuffer && camera.latestFrame) {
+          imageBuffer = camera.latestFrame;
           mimeType = 'image/jpeg';
         }
         if (!imageBuffer && fs.existsSync(demoClearFile)) {
@@ -852,7 +854,7 @@ function createApp(options = {}) {
     client.sendJson({
       type: 'init',
       state,
-      cameraStatus: tapo.getStatus(),
+      cameraStatus: camera.getStatus(),
       hasCustomTwin: Boolean(allTwins.day),
       hasCustomDayTwin: Boolean(allTwins.day),
       hasCustomNightTwin: Boolean(allTwins.night),
@@ -883,24 +885,24 @@ function createApp(options = {}) {
   });
 
   fmp4Wss.on('connection', (client) => {
-    if (tapo.latestFmp4Init) {
-      client.sendJson({ type: 'init', codec: tapo.fmp4Codec });
-      client.sendBinary(tapo.latestFmp4Init);
+    if (camera.latestFmp4Init) {
+      client.sendJson({ type: 'init', codec: camera.fmp4Codec });
+      client.sendBinary(camera.latestFmp4Init);
     }
   });
 
-  tapo.on('status', (status) => {
+  camera.on('status', (status) => {
     wss.broadcastJson({ type: 'cameraStatus', status });
   });
 
-  tapo.on('frame', (frame) => {
+  camera.on('frame', (frame) => {
     wss.broadcastBinary(frame);
     for (const client of mjpegClients) {
       writeMjpegFrame(client.res, frame);
     }
   });
 
-  tapo.on('fmp4Init', ({ data, codec }) => {
+  camera.on('fmp4Init', ({ data, codec }) => {
     fmp4Wss.broadcastJson({ type: 'init', codec });
     fmp4Wss.broadcastBinary(data);
     for (const client of fmp4HttpClients) {
@@ -910,7 +912,7 @@ function createApp(options = {}) {
     }
   });
 
-  tapo.on('fmp4Fragment', (frag) => {
+  camera.on('fmp4Fragment', (frag) => {
     fmp4Wss.broadcastBinary(frag);
     for (const client of fmp4HttpClients) {
       try {
@@ -931,7 +933,7 @@ function createApp(options = {}) {
   }
 
   function close() {
-    tapo.disconnect();
+    camera.disconnect();
     for (const c of mjpegClients) {
       try { c.res.end(); } catch {}
     }
@@ -945,7 +947,7 @@ function createApp(options = {}) {
     return new Promise((resolve) => server.close(() => resolve()));
   }
 
-  return { server, wss, fmp4Wss, tapo, close, getState: () => state };
+  return { server, wss, fmp4Wss, camera, close, getState: () => state };
 }
 
 if (require.main === module) {
@@ -961,7 +963,7 @@ if (require.main === module) {
     console.log(`     Studio & Setup : http://localhost:${port}`);
     console.log(`     Sony TV View   : http://${displayHost}:${port}/tv`);
     console.log(`     Phone Remote   : http://${displayHost}:${port}/remote`);
-    console.log(`     ffmpeg bridge  : ${app.tapo.ffmpegPath ? app.tapo.ffmpegPath : 'Not installed (run: npm run install-ffmpeg)'}`);
+    console.log(`     ffmpeg bridge  : ${app.camera.ffmpegPath ? app.camera.ffmpegPath : 'Not installed (run: npm run install-ffmpeg)'}`);
     console.log('');
   });
 

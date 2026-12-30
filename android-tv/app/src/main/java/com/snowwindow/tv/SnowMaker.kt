@@ -11,10 +11,12 @@ import java.util.concurrent.atomic.AtomicBoolean
  * It always starts the view over, because pictures of an old view don't line up with a new one. Nothing is replaced
  * until the new picture has arrived.
  */
-class SnowMaker(private val dir: File, private val work: Work) {
+class SnowMaker(private val work: Work) {
     interface Work {
-        /** How long the camera has been showing a picture, or null when it isn't. */
-        fun cameraLiveMs(): Long?
+        /** The folder for the view on screen. */
+        fun dir(): File
+        /** How long the camera or photo has been showing, or null when there is no picture to work from. */
+        fun viewReadyMs(): Long?
         fun captureFrame(): ByteArray?
         fun slotNow(): String
         fun isVeryDark(): Boolean
@@ -51,27 +53,28 @@ class SnowMaker(private val dir: File, private val work: Work) {
     /** Runs to the end on the calling thread. */
     fun run(key: Pair<String, String>, keepKey: Boolean) {
         try {
-            val liveMs = work.cameraLiveMs()
+            val dir = work.dir()
+            val liveMs = work.viewReadyMs()
             if (liveMs == null) {
-                report("error", "Your camera isn't showing a picture yet. Check it, then try again.")
+                report("error", "There's no picture to work from yet. Check your camera, then try again.")
                 return
             }
             // The first seconds of a new camera are still settling, and the app needs them to tell day from night
             if (liveMs < SETTLE_MS) work.pause(SETTLE_MS - liveMs)
             val frame = work.captureFrame()
-            if (frame == null || work.cameraLiveMs() == null) {
-                report("error", "Your camera isn't showing a picture yet. Check it, then try again.")
+            if (frame == null || work.viewReadyMs() == null || work.dir() != dir) {
+                report("error", "There's no picture to work from yet. Check your camera, then try again.")
                 return
             }
             val slot = work.slotNow()
             val snowy = work.makeSnowy(frame, slot, key)
-            replaceView(slot, frame, snowy)
+            replaceView(dir, slot, frame, snowy)
             work.onPicture(slot, key, keepKey)
 
             var detail = ""
             report("depth", "Nearly done. Working out which trees and roofs are close.")
             try {
-                save(DEPTH, work.makeDepth(if (work.isVeryDark()) snowy else frame, key))
+                save(dir, DEPTH, work.makeDepth(if (work.isVeryDark()) snowy else frame, key))
             } catch (e: Exception) {
                 // The snow still looks right without it, so this is not worth a warning
                 detail = "Depth picture failed: " + SecretUtils.scrubSecrets(e.message)
@@ -86,16 +89,16 @@ class SnowMaker(private val dir: File, private val work: Work) {
         }
     }
 
-    private fun replaceView(slot: String, frame: ByteArray, snowy: ByteArray) {
+    private fun replaceView(dir: File, slot: String, frame: ByteArray, snowy: ByteArray) {
         val night = slot == "night"
-        save(if (night) BASE_NIGHT else BASE_DAY, frame)
-        save(if (night) SNOWY_NIGHT else SNOWY_DAY, snowy)
+        save(dir, if (night) BASE_NIGHT else BASE_DAY, frame)
+        save(dir, if (night) SNOWY_NIGHT else SNOWY_DAY, snowy)
         for (old in listOf(if (night) BASE_DAY else BASE_NIGHT, if (night) SNOWY_DAY else SNOWY_NIGHT, DEPTH)) {
             File(dir, old).delete()
         }
     }
 
-    private fun save(name: String, bytes: ByteArray) {
+    private fun save(dir: File, name: String, bytes: ByteArray) {
         val tmp = File(dir, "$name.tmp")
         tmp.writeBytes(bytes)
         if (!tmp.renameTo(File(dir, name))) throw java.io.IOException("Could not save $name")
@@ -108,5 +111,6 @@ class SnowMaker(private val dir: File, private val work: Work) {
         const val BASE_DAY = "base-snapshot.img"
         const val BASE_NIGHT = "base-snapshot-night.img"
         const val DEPTH = "depth-map.img"
+        val ALL_FILES = listOf(SNOWY_DAY, SNOWY_NIGHT, BASE_DAY, BASE_NIGHT, DEPTH)
     }
 }

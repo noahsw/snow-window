@@ -109,7 +109,7 @@ class LocalVault(private val dir: File) {
             val schemaVersion = raw.optInt("schemaVersion", 1)
             if (schemaVersion < SnowState.CURRENT_SCHEMA_VERSION) {
                 val hasCustomTwin = File(dir, "snow-twin.img").exists() || File(dir, "snow-twin-night.img").exists()
-                val migrated = SnowState.migrateLegacyState(loaded, schemaVersion, hasCustomTwin, readAll().containsKey("tapo_cfg"))
+                val migrated = SnowState.migrateLegacyState(loaded, schemaVersion, hasCustomTwin, readAll().containsKey(CAMERA))
                 saveState(migrated)
                 migrated
             } else {
@@ -184,31 +184,39 @@ class LocalVault(private val dir: File) {
         }
     }
 
-    fun saveTapoConfig(cfg: TapoConfig) {
+    fun saveCamera(cfg: CameraConfig) {
         val obj = JSONObject()
             .put("host", cfg.host)
             .put("port", cfg.port)
             .put("username", cfg.username)
             .put("password", cfg.password)
-            .put("stream", cfg.stream)
-            .put("autoFallbackSubstream", cfg.autoFallbackSubstream)
-        put("tapo_cfg", obj.toString())
+            .put("path", cfg.path)
+            .put("stream", if (cfg.lowQuality) "stream2" else "stream1")
+            .put("autoFallbackSubstream", cfg.autoFallback)
+        put(CAMERA, obj.toString())
     }
 
-    fun loadTapoConfig(): TapoConfig? {
-        val raw = get("tapo_cfg") ?: return null
+    fun loadCamera(): CameraConfig? {
+        val raw = get(CAMERA) ?: return null
         return try {
             val obj = JSONObject(raw)
-            TapoConfig(
+            CameraConfig(
                 host = obj.optString("host", ""),
                 port = obj.optInt("port", 554),
                 username = obj.optString("username", ""),
                 password = obj.optString("password", ""),
-                stream = obj.optString("stream", "stream1"),
-                autoFallbackSubstream = obj.optBoolean("autoFallbackSubstream", true),
+                // Cameras saved before other makes were supported have no path, and all used this one
+                path = obj.optString("path", CameraConfig.DEFAULT_PATH),
+                lowQuality = obj.optString("stream") == "stream2",
+                autoFallback = obj.optBoolean("autoFallbackSubstream", true),
             )
         } catch (_: Exception) {
             null
         }
+    }
+
+    private companion object {
+        // Named for the first make supported. Renaming it would lose the camera on TVs already set up.
+        const val CAMERA = "tapo_cfg"
     }
 }
