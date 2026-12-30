@@ -244,9 +244,6 @@ class MainActivity : Activity() {
             )
             if (targetSlot == "night") {
                 File(filesDir, "base-snapshot-night.img").writeBytes(snap)
-                if (!File(filesDir, "base-snapshot.img").exists()) {
-                    File(filesDir, "base-snapshot.img").writeBytes(snap)
-                }
                 File(filesDir, "snow-twin-night.img").writeBytes(result.bytes)
             } else {
                 File(filesDir, "base-snapshot.img").writeBytes(snap)

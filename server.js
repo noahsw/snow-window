@@ -50,7 +50,7 @@ const DEFAULT_STATE = {
   frost: 0.28,             // 0..1
   horizon: 0.34,           // 0.05..0.85
   motionCutout: 0.65,      // 0..1
-  lightingAdapt: 0.75,     // 0..1
+  lightingAdapt: 0.45,     // 0..1
   splitCompare: false,
   splitPos: 0.5,
   autoBuildup: false,

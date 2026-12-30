@@ -117,6 +117,7 @@
       <div class="sl-row"><div class="sl-head"><span>Wind</span><span class="sl-val" id="vWind">+32%</span></div><input id="sWind" type="range" min="-1" max="1" step="0.02" value="0.32" /></div>
       <div class="sl-row"><div class="sl-head"><span>Window Frost</span><span class="sl-val" id="vFrost">28%</span></div><input id="sFrost" type="range" min="0" max="1" step="0.01" value="0.28" /></div>
       <div class="sl-row"><div class="sl-head"><span>Winter Haze</span><span class="sl-val" id="vHaze">34%</span></div><input id="sHaze" type="range" min="0" max="1" step="0.01" value="0.34" /></div>
+      <div class="sl-row"><div class="sl-head"><span>Lighting Match</span><span class="sl-val" id="vLight">45%</span></div><input id="sLight" type="range" min="0" max="1" step="0.01" value="0.45" /></div>
     </div>
 
     <div class="card">
@@ -437,7 +438,8 @@ function renderTwinStatus(ts, forceReloadImg = false) {
   $('twinSlotSummary').textContent =
     'Day: ' + (twinStatus.hasDayTwin ? 'Active' : 'Not generated') +
     ' · Night: ' + (twinStatus.hasNightTwin ? 'Active' : 'Not generated') +
-    ' · Light now: ' + (twinStatus.detectedSlot === 'night' ? 'Night' : 'Day');
+    ' · Light now: ' + (twinStatus.detectedSlot === 'night' ? 'Night' : 'Day') +
+    ' (' + Math.round((twinStatus.ambientLuma || 0) * 100) + '%)';
   renderDepthStatus(forceReloadImg);
   renderAutoCaptureStatus();
 }
@@ -453,6 +455,7 @@ function renderState() {
   set('sWind', 'vWind', state.wind, spct);
   set('sFrost', 'vFrost', state.frost);
   set('sHaze', 'vHaze', state.haze);
+  set('sLight', 'vLight', state.lightingAdapt);
   set('sWindVol', 'vWindVol', state.windVolume);
   set('sFireVol', 'vFireVol', state.fireplaceVolume);
   $('buildupBtn').classList.toggle('active', !!state.autoBuildup);
@@ -590,7 +593,7 @@ $('savePinBtn').onclick = () => {
 };
 
 $('gustBtn').onclick = () => api('/api/gust', { method: 'POST', headers: headers(), body: '{}' }).catch(() => {});
-[['sGround','groundSnow',true],['sFall','snowfall',true],['sWind','wind',true],['sFrost','frost',true],['sHaze','haze',true],['sWindVol','windVolume',false],['sFireVol','fireplaceVolume',false]].forEach(([id,key,custom]) => {
+[['sGround','groundSnow',true],['sFall','snowfall',true],['sWind','wind',true],['sFrost','frost',true],['sHaze','haze',true],['sLight','lightingAdapt',false],['sWindVol','windVolume',false],['sFireVol','fireplaceVolume',false]].forEach(([id,key,custom]) => {
   $(id).oninput = (e) => {
     const patch = { [key]: Number(e.target.value) };
     if (custom) patch.preset = 'custom';

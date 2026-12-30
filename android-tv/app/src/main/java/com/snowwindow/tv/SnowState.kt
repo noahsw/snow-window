@@ -16,7 +16,7 @@ data class SnowState(
     val frost: Float = 0.28f,
     val horizon: Float = 0.34f,           // 0.05..0.85
     val motionCutout: Float = 0.65f,
-    val lightingAdapt: Float = 0.75f,
+    val lightingAdapt: Float = 0.45f,
     val splitCompare: Boolean = false,
     val splitPos: Float = 0.50f,
     val autoBuildup: Boolean = false,

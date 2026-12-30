@@ -27,7 +27,7 @@ let state = {
   frost: 0.28,
   horizon: 0.34,
   motionCutout: 0.65,
-  lightingAdapt: 0.75,
+  lightingAdapt: 0.45,
   splitCompare: false,
   splitPos: 0.5,
   autoBuildup: false,
@@ -56,11 +56,11 @@ async function reloadTwins() {
     } else if (state.source !== 'demo' && !hasCustomDayTwin && !hasCustomNightTwin) {
       engine.clearTwins();
     } else if (hasCustomDayTwin && !hasCustomNightTwin) {
-      await engine.loadTwinUrls('/api/twin/snow?slot=day', '/api/twin/base?slot=day', null);
+      await engine.loadTwinUrls('/api/twin/snow?slot=day', '/api/twin/base?slot=day', null, null);
     } else if (!hasCustomDayTwin && hasCustomNightTwin) {
-      await engine.loadTwinUrls('/api/twin/snow?slot=night', '/api/twin/base?slot=night', '/api/twin/snow?slot=night');
+      await engine.loadTwinUrls('/api/twin/snow?slot=night', '/api/twin/base?slot=night', '/api/twin/snow?slot=night', '/api/twin/base?slot=night');
     } else {
-      await engine.loadTwinUrls('/api/twin/snow?slot=day', '/api/twin/base?slot=day', '/api/twin/snow?slot=night');
+      await engine.loadTwinUrls('/api/twin/snow?slot=day', '/api/twin/base?slot=day', '/api/twin/snow?slot=night', '/api/twin/base?slot=night');
     }
   } catch {
     // Ignore transient reload error

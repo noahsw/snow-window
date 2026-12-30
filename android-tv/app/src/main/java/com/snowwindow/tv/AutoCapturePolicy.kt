@@ -34,6 +34,43 @@ object AutoCapturePolicy {
         else -> if (ambientLuma < 0.30f) "night" else "day"
     }
 
+    fun computeEffectiveAmbientLuma(
+        rgba: ByteArray,
+        width: Int,
+        height: Int,
+        bottomUp: Boolean = true,
+    ): Float {
+        if (width <= 0 || height <= 0 || rgba.size < width * height * 4) return 0.5f
+        val skyRows = if (bottomUp) ((height * 7) / 10) until height else 0 until ((height * 3) / 10)
+        val skySamples = FloatArray(skyRows.count() * width)
+        var skyCount = 0
+        var lumSum = 0.0
+        for (y in 0 until height) {
+            val inSky = y in skyRows
+            val rowOff = y * width * 4
+            for (x in 0 until width) {
+                val p = rowOff + x * 4
+                val r = rgba[p].toInt() and 0xFF
+                val g = rgba[p + 1].toInt() and 0xFF
+                val b = rgba[p + 2].toInt() and 0xFF
+                val lum = ((r * 0.299 + g * 0.587 + b * 0.114) / 255.0).toFloat()
+                lumSum += lum
+                if (inSky && skyCount < skySamples.size) {
+                    skySamples[skyCount++] = lum
+                }
+            }
+        }
+        val fullLuma = (lumSum / (width * height)).toFloat()
+        if (skyCount == 0) return fullLuma
+        skySamples.sort(0, skyCount)
+        val skyMedian = skySamples[skyCount / 2]
+        return if (fullLuma < 0.48f && skyMedian < 0.24f) {
+            minOf(fullLuma, fullLuma * 0.38f + skyMedian * 0.62f)
+        } else {
+            fullLuma
+        }
+    }
+
     fun evaluate(
         enabled: Boolean,
         isLiveTapo: Boolean,

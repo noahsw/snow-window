@@ -74,6 +74,7 @@ class SnowRenderer(
 
     private var demoClearTex = 0
     private var baseSnapTex = 0
+    private var baseSnapNightTex = 0
     private var snowTwinTex = 0
     private var snowTwinNightTex = 0
     private var depthMapTex = 0
@@ -95,6 +96,7 @@ class SnowRenderer(
 
     private var hasTwin = false
     private var hasNightTwin = false
+    private var hasBaseNight = false
     private var hasDepthMap = false
     private var baseEdges: FloatArray? = null
     private var twinOffX = 0f
@@ -178,6 +180,7 @@ class SnowRenderer(
 
         demoClearTex = createRgbaTex(1, 1)
         baseSnapTex = createRgbaTex(1, 1)
+        baseSnapNightTex = createRgbaTex(1, 1)
         snowTwinTex = createRgbaTex(1, 1)
         snowTwinNightTex = createRgbaTex(1, 1)
         depthMapTex = createRgbaTex(1, 1)
@@ -306,7 +309,7 @@ class SnowRenderer(
             "night" -> 1f
             "day" -> 0f
             else -> {
-                val x = ((0.42f - ambientEstimate) / (0.42f - 0.16f)).coerceIn(0f, 1f)
+                val x = ((0.44f - ambientEstimate) / (0.44f - 0.20f)).coerceIn(0f, 1f)
                 x * x * (3f - 2f * x)
             }
         }
@@ -328,10 +331,12 @@ class SnowRenderer(
         bindTex(3, snowTwinNightTex, compProg, "u_snowTwinNight")
         bindTex(4, baseSnapTex, compProg, "u_baseSnap")
         bindTex(5, depthMapTex, compProg, "u_depthMap")
+        bindTex(6, baseSnapNightTex, compProg, "u_baseSnapNight")
 
         GLES30.glUniform1i(GLES30.glGetUniformLocation(compProg, "u_engineMode"), if (st.engineMode == "shader") 1 else 0)
         GLES30.glUniform1i(GLES30.glGetUniformLocation(compProg, "u_hasTwin"), if (hasTwin) 1 else 0)
         GLES30.glUniform1i(GLES30.glGetUniformLocation(compProg, "u_hasNightTwin"), if (hasNightTwin) 1 else 0)
+        GLES30.glUniform1i(GLES30.glGetUniformLocation(compProg, "u_hasBaseNight"), if (hasBaseNight) 1 else 0)
         GLES30.glUniform1i(GLES30.glGetUniformLocation(compProg, "u_hasDepth"), if (hasDepthMap) 1 else 0)
         GLES30.glUniform1i(GLES30.glGetUniformLocation(compProg, "u_depthOcclusion"), if (st.depthOcclusion) 1 else 0)
         GLES30.glUniform2f(GLES30.glGetUniformLocation(compProg, "u_resolution"), surfaceWidth.toFloat(), surfaceHeight.toFloat())
@@ -398,16 +403,7 @@ class SnowRenderer(
             alignBuf.rewind()
             alignBuf.get(alignBytes)
 
-            var lumSum = 0.0
-            var p = 0
-            while (p + 2 < alignBytes.size) {
-                val r = alignBytes[p].toInt() and 0xFF
-                val g = alignBytes[p + 1].toInt() and 0xFF
-                val b = alignBytes[p + 2].toInt() and 0xFF
-                lumSum += (r * 0.299 + g * 0.587 + b * 0.114) / 255.0
-                p += 4
-            }
-            ambientEstimate = (lumSum / (alignW * alignH)).toFloat()
+            ambientEstimate = AutoCapturePolicy.computeEffectiveAmbientLuma(alignBytes, alignW, alignH, bottomUp = true)
             latestAmbientLuma = ambientEstimate
 
             val edges = baseEdges
@@ -501,6 +497,7 @@ class SnowRenderer(
         if (state.source == "demo") {
             hasCustomDay = false
             hasCustomNight = false
+            hasBaseNight = false
             hasDepthMap = false
             loadAssetTexture(baseSnapTex, "demo-clear.jpg", cacheEdges = true)
             hasTwin = loadAssetTexture(snowTwinTex, "demo-snow.jpg")
@@ -516,6 +513,7 @@ class SnowRenderer(
             !hasDayFile && !hasNightFile -> {
                 hasTwin = false
                 hasNightTwin = false
+                hasBaseNight = false
                 hasCustomDay = false
                 hasCustomNight = false
                 baseEdges = null
@@ -531,10 +529,12 @@ class SnowRenderer(
                     baseEdges = null
                     loadFileTexture(baseSnapTex, snowTwinDayFile, cacheEdges = false)
                 }
+                hasBaseNight = baseSnapNightFile.exists() && loadFileTexture(baseSnapNightTex, baseSnapNightFile)
             }
             hasDayFile -> {
                 hasTwin = loadFileTexture(snowTwinTex, snowTwinDayFile)
                 hasNightTwin = false
+                hasBaseNight = false
                 hasCustomDay = hasTwin
                 hasCustomNight = false
                 val loadedBase = baseSnapFile.exists() && loadFileTexture(baseSnapTex, baseSnapFile, cacheEdges = true)
@@ -557,6 +557,7 @@ class SnowRenderer(
                     baseEdges = null
                     loadFileTexture(baseSnapTex, snowTwinNightFile, cacheEdges = false)
                 }
+                hasBaseNight = baseSnapNightFile.exists() && loadFileTexture(baseSnapNightTex, baseSnapNightFile)
             }
         }
     }
@@ -726,11 +727,13 @@ uniform sampler2D u_bg;
 uniform sampler2D u_snowTwin;
 uniform sampler2D u_snowTwinNight;
 uniform sampler2D u_baseSnap;
+uniform sampler2D u_baseSnapNight;
 uniform sampler2D u_depthMap;
 
 uniform int u_engineMode;
 uniform int u_hasTwin;
 uniform int u_hasNightTwin;
+uniform int u_hasBaseNight;
 uniform int u_hasDepth;
 uniform int u_depthOcclusion;
 uniform vec2 u_resolution;
@@ -847,19 +850,35 @@ void main() {
     vec3 scene = live;
 
     if (u_engineMode == 0 && u_hasTwin == 1) {
-        vec3 baseAvg = blur5(u_baseSnap, twinUv, vec2(0.045));
+        vec3 baseDayAvg = blur5(u_baseSnap, twinUv, vec2(0.045));
+        vec3 baseNightAvg = u_hasBaseNight == 1 ? blur5(u_baseSnapNight, twinUv, vec2(0.045)) : baseDayAvg;
+        vec3 baseAvg = mix(baseDayAvg, baseNightAvg, u_nightBlend);
+
+        vec3 baseDayPx = texture(u_baseSnap, twinUv).rgb;
+        vec3 baseNightPx = u_hasBaseNight == 1 ? texture(u_baseSnapNight, twinUv).rgb : baseDayPx;
+        vec3 basePx = mix(baseDayPx, baseNightPx, u_nightBlend);
+
         vec3 dayTwin = texture(u_snowTwin, twinUv).rgb;
         vec3 nightFallback = dayTwin * mix(vec3(0.86, 0.92, 1.04), vec3(0.42, 0.50, 0.66), smoothstep(0.32, 0.62, luma(liveAvg)));
         vec3 nightTwin = u_hasNightTwin == 1 ? texture(u_snowTwinNight, twinUv).rgb : nightFallback;
         vec3 twinRaw = mix(dayTwin, nightTwin, u_nightBlend);
 
-        float ratio = clamp(max(0.04, luma(liveAvg)) / max(0.04, luma(baseAvg)), mix(0.35, 0.65, u_nightBlend), 1.65);
-        vec3 relTint = clamp((liveAvg + 0.08) / (baseAvg + 0.08), 0.65, 1.45);
-        float adapt = u_lightingAdapt * (1.0 - u_nightBlend * (u_hasNightTwin == 1 ? 0.65 : 0.0));
-        float lumRatio = mix(1.0, ratio, adapt);
-        vec3 adapted = clamp(twinRaw * mix(vec3(lumRatio), relTint * 0.98, adapt * 0.45), 0.0, 1.0);
+        float twinLum = luma(twinRaw);
+        float liveLum = max(0.04, luma(liveAvg));
+        float baseLum = max(0.06, luma(baseAvg));
+        float ratio = clamp(liveLum / baseLum, mix(0.58, 0.78, u_nightBlend), 1.06);
+        float adapt = u_lightingAdapt * mix(0.65, u_hasNightTwin == 1 ? 0.22 : 0.45, u_nightBlend);
+        float lumGain = mix(1.0, ratio, adapt);
+        if (lumGain > 1.0) {
+            float hlProtect = 1.0 - smoothstep(0.42, 0.82, twinLum) * 0.88;
+            lumGain = 1.0 + (lumGain - 1.0) * hlProtect;
+        }
+        vec3 rawTint = (liveAvg + 0.18) / (baseAvg + 0.18);
+        float tintLum = max(0.01, luma(rawTint));
+        vec3 chromaTint = clamp(rawTint / tintLum, 0.92, 1.08);
+        vec3 adapted = clamp(twinRaw * lumGain * mix(vec3(1.0), chromaTint, adapt * 0.28), 0.0, 1.0);
 
-        float diff = clamp((luma(twinRaw) - luma(texture(u_baseSnap, twinUv).rgb)) * mix(1.4, 2.2, u_nightBlend), -0.1, 0.8);
+        float diff = clamp((twinLum - luma(basePx)) * mix(1.4, 2.2, u_nightBlend), -0.1, 0.8);
         float thr = clamp(0.60 - diff * 0.55 - (drift - 0.5) * 0.32 - (1.0 - uv.y) * 0.07, 0.02, 0.98);
         float accum = 0.0;
         if (u_groundSnow > 0.002) {
@@ -867,12 +886,13 @@ void main() {
             accum = mix(accum, smoothstep(0.0, 0.15, u_groundSnow), smoothstep(0.68, 0.85, u_groundSnow));
         }
         accum *= (1.0 - motion);
-        accum *= (1.0 - skyMask * 0.96);
-        float liveOverride = clamp(max(motion, skyMask * 0.96), 0.0, 1.0);
+        float skyNightKeep = skyMask * smoothstep(0.35, 0.75, u_nightBlend) * smoothstep(0.30, 0.12, luma(liveAvg)) * smoothstep(0.04, 0.18, luma(adapted) - luma(live));
+        accum *= (1.0 - skyNightKeep * 0.94);
+        float liveOverride = clamp(max(motion, skyNightKeep * 0.94), 0.0, 1.0);
         float brightDay = smoothstep(0.28, 0.58, luma(liveAvg));
         vec3 gradedBase = mix(live, live * vec3(0.32, 0.38, 0.54), u_nightBlend * 0.65 * brightDay * (1.0 - liveOverride));
         scene = mix(gradedBase, adapted, accum);
-        scene = mix(scene, vec3(luma(scene)) * vec3(0.92, 0.97, 1.05), 0.18 * u_groundSnow * (1.0 - accum * 0.5) * (1.0 - liveOverride));
+        scene = mix(scene, vec3(luma(scene)) * vec3(0.92, 0.97, 1.05), 0.14 * u_groundSnow * (1.0 - accum) * (1.0 - liveOverride));
     } else {
         float lum = luma(live);
         float maxC = max(live.r, max(live.g, live.b));
@@ -909,10 +929,13 @@ void main() {
 
     if (u_haze > 0.005) {
         float hy = 1.0 - u_horizon;
-        float band = exp(-pow((uv.y - hy) * 2.5, 2.0));
-        float localNight = max(u_nightBlend, smoothstep(0.34, 0.12, luma(liveAvg)));
-        float amt = clamp((band * 0.78 + smoothstep(0.05, 0.95, uv.y) * 0.14) * u_haze * 0.70 * (1.0 - skyMask * 0.65) * (1.0 - motion * 0.75), 0.0, 0.72);
-        vec3 mistCol = mix(vec3(0.82, 0.87, 0.94), vec3(0.08, 0.11, 0.18), localNight * 0.95);
+        float band = exp(-pow((uv.y - hy) * 3.2, 2.0));
+        float localNight = max(u_nightBlend, smoothstep(0.38, 0.14, luma(liveAvg)));
+        float hazeScale = (u_engineMode == 0 && u_hasTwin == 1) ? 0.24 : 0.56;
+        float amt = clamp((band * 0.78 + smoothstep(0.10, 0.95, uv.y) * 0.05) * u_haze * hazeScale * (1.0 - skyMask * 0.55) * (1.0 - motion * 0.80), 0.0, 0.34);
+        vec3 dayMist = vec3(0.74, 0.80, 0.88) * mix(0.72, 1.0, smoothstep(0.20, 0.65, luma(liveAvg)));
+        vec3 nightMist = vec3(0.08, 0.11, 0.18);
+        vec3 mistCol = mix(dayMist, nightMist, localNight * 0.95);
         scene = mix(scene, mistCol, amt);
     }
 

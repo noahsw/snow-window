@@ -345,9 +345,6 @@ class TvWebServer(
                     )
                     if (slot == "night") {
                         File(context.filesDir, "base-snapshot-night.img").writeBytes(snap)
-                        if (!File(context.filesDir, "base-snapshot.img").exists()) {
-                            File(context.filesDir, "base-snapshot.img").writeBytes(snap)
-                        }
                         File(context.filesDir, "snow-twin-night.img").writeBytes(result.bytes)
                     } else {
                         File(context.filesDir, "base-snapshot.img").writeBytes(snap)
@@ -380,9 +377,6 @@ class TvWebServer(
                     if (slot == "night") {
                         callbacks.captureSnapshotJpeg()?.let {
                             File(context.filesDir, "base-snapshot-night.img").writeBytes(it)
-                            if (!File(context.filesDir, "base-snapshot.img").exists()) {
-                                File(context.filesDir, "base-snapshot.img").writeBytes(it)
-                            }
                         }
                         File(context.filesDir, "snow-twin-night.img").writeBytes(snowBytes)
                     } else {

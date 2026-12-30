@@ -18,7 +18,7 @@ Built specifically for **Sony Bravia 4K UR2** (Android TV 9 / API 28) and **Sony
 
 ### Install the APK via ADB (~2 minutes per TV)
 
-1. Download **`snow-window-tv-v1.3.1.apk`** from the [GitHub Releases](https://github.com/noahsw/snow-window/releases) page (built automatically by GitHub Actions on every `v*` tag with a persistent release signing key so future versions upgrade in place without wiping your settings or Snow Twins).
+1. Download **`snow-window-tv-v1.3.2.apk`** from the [GitHub Releases](https://github.com/noahsw/snow-window/releases) page (built automatically by GitHub Actions on every `v*` tag with a persistent release signing key so future versions upgrade in place without wiping your settings or Snow Twins).
 2. On your Sony TV:
    - Go to **Settings → System → About → Android TV OS build** and press **OK 7 times** to unlock Developer Options.
    - Open **Settings → System → Developer Options** and enable **USB debugging** (and **Network debugging** if shown).
@@ -27,7 +27,7 @@ Built specifically for **Sony Bravia 4K UR2** (Android TV 9 / API 28) and **Sony
    ```bash
    adb connect <tv-ip>:5555
    # Accept the "Allow USB debugging?" prompt on your Sony TV screen
-   adb install -r snow-window-tv-v1.3.1.apk
+   adb install -r snow-window-tv-v1.3.2.apk
    ```
 4. Launch **Snow Window** from your Sony TV app row (or choose **Snow Window** as your Sony TV Screensaver under **Settings → System → Ambient Mode / Screen Saver**).
 5. Scan the **QR code** shown on your TV with your phone to:
@@ -70,7 +70,7 @@ npm run install-ffmpeg   # or: brew install ffmpeg
 
 ---
 
-## How the 1-Image AI Snow Twin & 3D Depth Occlusion Work (v1.3.1)
+## How the 1-Image AI Snow Twin & 3D Depth Occlusion Work (v1.3.2)
 
 Since a mounted Tapo C120 stays pointed at the same scene, you only generate **one** camera-locked snowy photo per lighting slot (**Day Twin**, plus an optional **Night Twin** for darker evening lighting) using **`gemini-nano-banana-3` (native 2K 16:9, falling back to `gemini-nano-banana-2.1` / `gemini-2.5-flash-image`)** or **`gpt-image-2.6-sunburst` (high quality, falling back to `gpt-image-2.6-flare`)**. You can also generate an optional **1-click 3D Depth Map** (`1K` / `medium` quality, ~3¢ via Nano Banana 3) so distant snow falls *behind* trees, houses, and railings while close flakes drift in front — and open sky shows the **real live night/day sky** cleanly through. The slot defaults to **Auto** (matches current brightness automatically), both the Web Studio and TV phone companion display live previews, and optional **Auto-Capture** (off by default) can fill a missing Day or Night slot after 5 continuous minutes of steady lighting with a **hard lifetime cap of 2 images total** (~5¢ each):
 - **Real-time lighting tracking & tumbling light-cone snow:** Compares live camera brightness/color against the base snapshot so clouds, dusk, and headlights tint the snow naturally — while falling irregular snow clumps swirl in coherent wind eddies, streak along their velocity vector, glow warmly inside 5-tap porch-light/streetlight spill cones, and stay subtle against dark night skies.

@@ -44,12 +44,14 @@ uniform sampler2D u_bg;
 uniform sampler2D u_snowTwin;
 uniform sampler2D u_snowTwinNight;
 uniform sampler2D u_baseSnap;
+uniform sampler2D u_baseSnapNight;
 uniform sampler2D u_paintMask;
 uniform sampler2D u_depthMap;
 
 uniform int u_engineMode;     // 0 = twin, 1 = shader
 uniform int u_hasTwin;
 uniform int u_hasNightTwin;
+uniform int u_hasBaseNight;
 uniform int u_hasMask;
 uniform int u_hasDepth;
 uniform int u_depthOcclusion;
@@ -196,8 +198,13 @@ void main() {
 
   if (u_engineMode == 0 && u_hasTwin == 1) {
     // --- AI SNOW TWIN MODE (Day + Night auto-crossfade) ---
-    // Wide blurred illumination ratio between live video and base reference snapshot
-    vec3 baseAvg = sampleBlur5(u_baseSnap, twinUv, wideSpread);
+    vec3 baseDayAvg = sampleBlur5(u_baseSnap, twinUv, wideSpread);
+    vec3 baseNightAvg = u_hasBaseNight == 1 ? sampleBlur5(u_baseSnapNight, twinUv, wideSpread) : baseDayAvg;
+    vec3 baseAvg = mix(baseDayAvg, baseNightAvg, u_nightBlend);
+
+    vec3 baseDayPx = texture(u_baseSnap, twinUv).rgb;
+    vec3 baseNightPx = u_hasBaseNight == 1 ? texture(u_baseSnapNight, twinUv).rgb : baseDayPx;
+    vec3 basePx = mix(baseDayPx, baseNightPx, u_nightBlend);
 
     vec3 dayTwin = texture(u_snowTwin, twinUv).rgb;
     vec3 nightFallback = dayTwin * mix(vec3(0.86, 0.92, 1.04), vec3(0.42, 0.50, 0.66), smoothstep(0.32, 0.62, luma(liveAvg)));
@@ -206,19 +213,23 @@ void main() {
       : nightFallback;
     vec3 twinRaw = mix(dayTwin, nightTwin, u_nightBlend);
 
+    float twinLum = luma(twinRaw);
     float liveLum = max(0.04, luma(liveAvg));
-    float baseLum = max(0.04, luma(baseAvg));
-    float ratio = clamp(liveLum / baseLum, mix(0.35, 0.65, u_nightBlend), 1.65);
-
-    vec3 relTint = clamp((liveAvg + 0.08) / (baseAvg + 0.08), 0.65, 1.45);
-    // Reduce darkening multiplication when explicitly showing the artistic Night Twin over a bright daytime demo feed
-    float adaptStrength = u_lightingAdapt * (1.0 - u_nightBlend * (u_hasNightTwin == 1 ? 0.65 : 0.0));
-    float lumRatio = mix(1.0, ratio, adaptStrength);
-    vec3 adaptedTwin = twinRaw * mix(vec3(lumRatio), relTint * 0.98, adaptStrength * 0.45);
-    adaptedTwin = clamp(adaptedTwin, 0.0, 1.0);
+    float baseLum = max(0.06, luma(baseAvg));
+    float ratio = clamp(liveLum / baseLum, mix(0.58, 0.78, u_nightBlend), 1.06);
+    float adaptStrength = u_lightingAdapt * mix(0.65, u_hasNightTwin == 1 ? 0.22 : 0.45, u_nightBlend);
+    float lumGain = mix(1.0, ratio, adaptStrength);
+    if (lumGain > 1.0) {
+      float hlProtect = 1.0 - smoothstep(0.42, 0.82, twinLum) * 0.88;
+      lumGain = 1.0 + (lumGain - 1.0) * hlProtect;
+    }
+    vec3 rawTint = (liveAvg + 0.18) / (baseAvg + 0.18);
+    float tintLum = max(0.01, luma(rawTint));
+    vec3 chromaTint = clamp(rawTint / tintLum, 0.92, 1.08);
+    vec3 adaptedTwin = clamp(twinRaw * lumGain * mix(vec3(1.0), chromaTint, adaptStrength * 0.28), 0.0, 1.0);
 
     // Organic accumulation order using active twin brightness delta so bare ground transitions cleanly
-    float twinLumDiff = clamp((luma(twinRaw) - luma(texture(u_baseSnap, twinUv).rgb)) * mix(1.4, 2.2, u_nightBlend), -0.1, 0.8);
+    float twinLumDiff = clamp((twinLum - luma(basePx)) * mix(1.4, 2.2, u_nightBlend), -0.1, 0.8);
     float threshold = clamp(0.60 - twinLumDiff * 0.55 - (driftNoise - 0.5) * 0.32 - (1.0 - safeUv.y) * 0.07, 0.02, 0.98);
 
     float accum = 0.0;
@@ -232,15 +243,16 @@ void main() {
     accum = clamp(accum + forceSnow * smoothstep(0.02, 0.4, u_groundSnow + 0.35), 0.0, 1.0);
     accum *= (1.0 - forceClear * 0.95);
     accum *= (1.0 - motionMask);
-    accum *= (1.0 - skyMask * 0.96);
+    float skyNightKeep = skyMask * smoothstep(0.35, 0.75, u_nightBlend) * smoothstep(0.30, 0.12, luma(liveAvg)) * smoothstep(0.04, 0.18, luma(adaptedTwin) - luma(liveColor));
+    accum *= (1.0 - skyNightKeep * 0.94);
 
-    float liveOverride = clamp(max(motionMask, skyMask * 0.96), 0.0, 1.0);
+    float liveOverride = clamp(max(motionMask, skyNightKeep * 0.94), 0.0, 1.0);
     float brightDay = smoothstep(0.28, 0.58, luma(liveAvg));
     vec3 gradedBase = mix(liveColor, liveColor * vec3(0.32, 0.38, 0.54), u_nightBlend * 0.65 * brightDay * (1.0 - liveOverride));
     scene = mix(gradedBase, adaptedTwin, accum);
 
     float bareLum = luma(scene);
-    vec3 winterTint = mix(scene, vec3(bareLum) * vec3(0.92, 0.97, 1.05), 0.18 * u_groundSnow * (1.0 - accum * 0.5) * (1.0 - liveOverride));
+    vec3 winterTint = mix(scene, vec3(bareLum) * vec3(0.92, 0.97, 1.05), 0.14 * u_groundSnow * (1.0 - accum) * (1.0 - liveOverride));
     scene = winterTint;
   } else {
     // --- MULTI-SCALE ZERO-API GPU SNOW SHADER MODE ---
@@ -321,10 +333,13 @@ void main() {
   // --- Shared Winter Horizon Mist / Haze ---
   if (u_haze > 0.005) {
     float horizonY = 1.0 - u_horizon;
-    float band = exp(-pow((safeUv.y - horizonY) * 2.5, 2.0));
-    float localNight = max(u_nightBlend, smoothstep(0.34, 0.12, luma(liveAvg)));
-    float hazeAmt = clamp((band * 0.78 + smoothstep(0.05, 0.95, safeUv.y) * 0.14) * u_haze * 0.70 * (1.0 - skyMask * 0.65) * (1.0 - motionMask * 0.75), 0.0, 0.72);
-    vec3 mistColor = mix(vec3(0.82, 0.87, 0.94), vec3(0.08, 0.11, 0.18), localNight * 0.95);
+    float band = exp(-pow((safeUv.y - horizonY) * 3.2, 2.0));
+    float localNight = max(u_nightBlend, smoothstep(0.38, 0.14, luma(liveAvg)));
+    float hazeScale = (u_engineMode == 0 && u_hasTwin == 1) ? 0.24 : 0.56;
+    float hazeAmt = clamp((band * 0.78 + smoothstep(0.10, 0.95, safeUv.y) * 0.05) * u_haze * hazeScale * (1.0 - skyMask * 0.55) * (1.0 - motionMask * 0.80), 0.0, 0.34);
+    vec3 dayMist = vec3(0.74, 0.80, 0.88) * mix(0.72, 1.0, smoothstep(0.20, 0.65, luma(liveAvg)));
+    vec3 nightMist = vec3(0.08, 0.11, 0.18);
+    vec3 mistColor = mix(dayMist, nightMist, localNight * 0.95);
     scene = mix(scene, mistColor, hazeAmt);
   }
 
@@ -578,8 +593,8 @@ export class SnowWindowEngine {
 
     this.bgUniforms = this._getUniforms(this.bgProg, ['u_prevBg', 'u_video', 'u_alpha']);
     this.compUniforms = this._getUniforms(this.compProg, [
-      'u_video', 'u_bg', 'u_snowTwin', 'u_snowTwinNight', 'u_baseSnap', 'u_paintMask', 'u_depthMap',
-      'u_engineMode', 'u_hasTwin', 'u_hasNightTwin', 'u_hasMask', 'u_hasDepth', 'u_depthOcclusion',
+      'u_video', 'u_bg', 'u_snowTwin', 'u_snowTwinNight', 'u_baseSnap', 'u_baseSnapNight', 'u_paintMask', 'u_depthMap',
+      'u_engineMode', 'u_hasTwin', 'u_hasNightTwin', 'u_hasBaseNight', 'u_hasMask', 'u_hasDepth', 'u_depthOcclusion',
       'u_resolution', 'u_uvScale', 'u_uvOffset', 'u_texelSize', 'u_twinOffset',
       'u_time', 'u_groundSnow', 'u_nightBlend', 'u_haze', 'u_frost', 'u_horizon',
       'u_motionCutout', 'u_lightingAdapt', 'u_splitCompare', 'u_splitPos',
@@ -595,6 +610,7 @@ export class SnowWindowEngine {
     this.snowTwinTex = createTexture(gl, 1, 1, [220, 228, 240, 255]);
     this.snowTwinNightTex = createTexture(gl, 1, 1, [34, 46, 68, 255]);
     this.baseSnapTex = createTexture(gl, 1, 1, [120, 130, 140, 255]);
+    this.baseSnapNightTex = createTexture(gl, 1, 1, [34, 42, 54, 255]);
     this.paintMaskTex = createTexture(gl, 1, 1, [0, 0, 0, 0]);
     this.depthMapTex = createTexture(gl, 1, 1, [0, 0, 0, 255]);
 
@@ -613,6 +629,7 @@ export class SnowWindowEngine {
 
     this.hasTwin = false;
     this.hasNightTwin = false;
+    this.hasBaseNight = false;
     this.hasDepthMap = false;
     this.hasMask = false;
     this.mediaWidth = 1280;
@@ -662,7 +679,7 @@ export class SnowWindowEngine {
       frost: 0.28,
       horizon: 0.34,
       motionCutout: 0.65,
-      lightingAdapt: 0.75,
+      lightingAdapt: 0.45,
       splitCompare: false,
       splitPos: 0.5,
       autoBuildup: false,
@@ -776,6 +793,7 @@ export class SnowWindowEngine {
       this._uploadTextureSource(this.snowTwinNightTex, nightImg);
       this.hasNightTwin = true;
     }
+    this.hasBaseNight = false;
     this.clearDepthMap();
     this.resetBackground();
     return { clearImg, snowImg, nightImg };
@@ -808,19 +826,21 @@ export class SnowWindowEngine {
   clearTwins() {
     this.hasTwin = false;
     this.hasNightTwin = false;
+    this.hasBaseNight = false;
     this.baseEdges = null;
     this.targetTwinOffset = [0, 0];
     this.twinOffset = [0, 0];
     this._consecutiveNudged = 0;
   }
 
-  async loadTwinUrls(daySnowUrl, baseUrl, nightSnowUrl) {
+  async loadTwinUrls(daySnowUrl, baseUrl, nightSnowUrl, baseNightUrl = null) {
     const stamp = `t=${Date.now()}`;
     const withStamp = (u) => `${u}${u.includes('?') ? '&' : '?'}${stamp}`;
-    const [snowImg, baseImg, nightImg] = await Promise.all([
+    const [snowImg, baseImg, nightImg, baseNightImg] = await Promise.all([
       daySnowUrl ? this._loadImage(withStamp(daySnowUrl)).catch(() => null) : Promise.resolve(null),
       baseUrl ? this._loadImage(withStamp(baseUrl)).catch(() => null) : Promise.resolve(null),
       nightSnowUrl ? this._loadImage(withStamp(nightSnowUrl)).catch(() => null) : Promise.resolve(null),
+      baseNightUrl ? this._loadImage(withStamp(baseNightUrl)).catch(() => null) : Promise.resolve(null),
     ]);
     if (snowImg) {
       this._uploadTextureSource(this.snowTwinTex, snowImg);
@@ -830,6 +850,10 @@ export class SnowWindowEngine {
       this._uploadTextureSource(this.snowTwinNightTex, nightImg);
     }
     this.hasNightTwin = Boolean(nightImg);
+    if (baseNightImg) {
+      this._uploadTextureSource(this.baseSnapNightTex, baseNightImg);
+    }
+    this.hasBaseNight = Boolean(baseNightImg);
     if (baseImg) {
       this._uploadTextureSource(this.baseSnapTex, baseImg);
       this._cacheBaseEdgesFromElement(baseImg);
@@ -958,13 +982,30 @@ export class SnowWindowEngine {
       const imgData = this.alignCtx.getImageData(0, 0, this.alignW, this.alignH);
       const data = imgData.data;
 
-      // Update live outdoor brightness estimate
+      // Update live outdoor brightness estimate (sky-aware for Starlight color night vision cameras)
       let sum = 0;
       const count = this.alignW * this.alignH;
-      for (let i = 0; i < data.length; i += 4) {
-        sum += (data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114) / 255;
+      const skyRowLimit = Math.floor(this.alignH * 0.3);
+      const skySamples = [];
+      for (let y = 0; y < this.alignH; y++) {
+        const inSky = y < skyRowLimit;
+        for (let x = 0; x < this.alignW; x++) {
+          const i = (y * this.alignW + x) * 4;
+          const lum = (data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114) / 255;
+          sum += lum;
+          if (inSky) skySamples.push(lum);
+        }
       }
-      this.ambientEstimate = sum / count;
+      const fullLuma = sum / count;
+      if (skySamples.length > 0) {
+        skySamples.sort((a, b) => a - b);
+        const skyMedian = skySamples[Math.floor(skySamples.length / 2)];
+        this.ambientEstimate = (fullLuma < 0.48 && skyMedian < 0.24)
+          ? Math.min(fullLuma, fullLuma * 0.38 + skyMedian * 0.62)
+          : fullLuma;
+      } else {
+        this.ambientEstimate = fullLuma;
+      }
 
       // Run Sobel NCC alignment check in Twin mode on non-demo sources (or if custom twin loaded)
       if (this.state.engineMode === 'twin' && this.baseEdges && this.state.source !== 'demo') {
@@ -1110,7 +1151,7 @@ export class SnowWindowEngine {
     if (this.state.nightMode === 'night') return 1.0;
     if (this.state.nightMode === 'day') return 0.0;
     // Auto mode crossfades smoothly as live outdoor brightness drops below dusk threshold
-    const t = Math.max(0, Math.min(1, (0.42 - this.ambientEstimate) / (0.42 - 0.16)));
+    const t = Math.max(0, Math.min(1, (0.44 - this.ambientEstimate) / (0.44 - 0.20)));
     return t * t * (3 - 2 * t);
   }
 
@@ -1215,9 +1256,14 @@ export class SnowWindowEngine {
     gl.bindTexture(gl.TEXTURE_2D, this.depthMapTex);
     gl.uniform1i(this.compUniforms.u_depthMap, 6);
 
+    gl.activeTexture(gl.TEXTURE7);
+    gl.bindTexture(gl.TEXTURE_2D, this.baseSnapNightTex);
+    gl.uniform1i(this.compUniforms.u_baseSnapNight, 7);
+
     gl.uniform1i(this.compUniforms.u_engineMode, this.state.engineMode === 'shader' ? 1 : 0);
     gl.uniform1i(this.compUniforms.u_hasTwin, this.hasTwin ? 1 : 0);
     gl.uniform1i(this.compUniforms.u_hasNightTwin, this.hasNightTwin ? 1 : 0);
+    gl.uniform1i(this.compUniforms.u_hasBaseNight, this.hasBaseNight ? 1 : 0);
     gl.uniform1i(this.compUniforms.u_hasMask, this.hasMask ? 1 : 0);
     gl.uniform1i(this.compUniforms.u_hasDepth, this.hasDepthMap ? 1 : 0);
     gl.uniform1i(this.compUniforms.u_depthOcclusion, this.state.depthOcclusion ? 1 : 0);
