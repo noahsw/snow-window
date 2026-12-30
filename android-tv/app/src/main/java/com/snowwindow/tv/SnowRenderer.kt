@@ -65,6 +65,8 @@ class SnowRenderer(
     private val bgH = 360
     private val tinyW = 160
     private val tinyH = 90
+    private val morphW = 320
+    private val morphH = 180
     private val noiseW = 960
     private val noiseH = 540
     private val alignW = 64
@@ -79,6 +81,8 @@ class SnowRenderer(
     private var boxProg = 0
     private var avgProg = 0
     private var motionProg = 0
+    private var morphProg = 0
+    private var maskProg = 0
     private var skyProg = 0
     private var noiseProg = 0
     private var compProg = 0
@@ -115,6 +119,10 @@ class SnowRenderer(
     private var baseAvgNightFbo = 0
     private var motionTex = 0
     private var motionFbo = 0
+    private var maskTex = 0
+    private var maskFbo = 0
+    private val morphTex = IntArray(2)
+    private val morphFbo = IntArray(2)
     private var skyTex = 0
     private var skyFbo = 0
     private var noiseTex = 0
@@ -225,6 +233,8 @@ class SnowRenderer(
         boxProg = createProgram(FULLSCREEN_VERT, BOX4_FRAG)
         avgProg = createProgram(FULLSCREEN_VERT, AVG_FRAG)
         motionProg = createProgram(FULLSCREEN_VERT, MOTION_FRAG)
+        morphProg = createProgram(FULLSCREEN_VERT, MORPH_FRAG)
+        maskProg = createProgram(FULLSCREEN_VERT, MASK_FRAG)
         skyProg = createProgram(FULLSCREEN_VERT, SKY_FRAG)
         noiseProg = createProgram(FULLSCREEN_VERT, NOISE_FRAG)
         compProg = createProgram(FULLSCREEN_VERT, COMP_FRAG)
@@ -250,6 +260,12 @@ class SnowRenderer(
         baseAvgNightFbo = createFbo(baseAvgNightTex)
         motionTex = createRgbaTex(bgW, bgH)
         motionFbo = createFbo(motionTex)
+        maskTex = createRgbaTex(bgW, bgH)
+        maskFbo = createFbo(maskTex)
+        for (i in 0..1) {
+            morphTex[i] = createRgbaTex(morphW, morphH)
+            morphFbo[i] = createFbo(morphTex[i])
+        }
         skyTex = createRgbaTex(bgW, bgH)
         skyFbo = createFbo(skyTex)
         noiseTex = createRgbaTex(noiseW, noiseH)
@@ -342,6 +358,27 @@ class SnowRenderer(
             GLES30.glUniform2f(loc(skyProg, "u_texelSize"), 1f / srcW, 1f / srcH)
             drawTo(skyFbo, bgW, bgH)
         }
+    }
+
+    /**
+     * Morphological closing (grow, then shrink back). A vehicle panel that matches the road's colour is not
+     * detected as motion, so without this the snowy road shows through the middle of a passing car.
+     */
+    private fun fillMotionGaps() {
+        GLES30.glUseProgram(morphProg)
+        var src = motionTex
+        for (pass in 0..3) {
+            val dst = pass and 1
+            bindTex(0, src, morphProg, "u_tex")
+            GLES30.glUniform2f(loc(morphProg, "u_step"), if (dst == 0) 1f / morphW else 0f, if (dst == 1) 1f / morphH else 0f)
+            GLES30.glUniform1f(loc(morphProg, "u_sign"), if (pass < 2) 1f else -1f)
+            drawTo(morphFbo[dst], morphW, morphH)
+            src = morphTex[dst]
+        }
+        GLES30.glUseProgram(maskProg)
+        bindTex(0, motionTex, maskProg, "u_motion")
+        bindTex(1, src, maskProg, "u_closed")
+        drawTo(maskFbo, bgW, bgH)
     }
 
     private fun bakeNoise() {
@@ -485,6 +522,7 @@ class SnowRenderer(
             GLES30.glUniform2f(loc(motionProg, "u_texelSize"), 1f / srcW, 1f / srcH)
             GLES30.glUniform1f(loc(motionProg, "u_motionCutout"), st.motionCutout)
             drawTo(motionFbo, bgW, bgH)
+            fillMotionGaps()
         }
 
         // Periodic ambient luminance & Sobel NCC camera alignment check (~every 4 seconds)
@@ -515,7 +553,7 @@ class SnowRenderer(
         GLES30.glViewport(0, 0, surfaceWidth, surfaceHeight)
         GLES30.glUseProgram(compProg)
         bindTex(0, sourceTex, compProg, "u_video")
-        bindTex(1, motionTex, compProg, "u_motion")
+        bindTex(1, maskTex, compProg, "u_motion")
         bindTex(2, snowTwinTex, compProg, "u_snowTwin")
         bindTex(3, snowTwinNightTex, compProg, "u_snowTwinNight")
         bindTex(4, baseSnapTex, compProg, "u_baseSnap")
@@ -1016,6 +1054,30 @@ void main() {
     }
     outColor = vec4(motion, 0.0, 0.0, 1.0);
 }
+"""
+
+        // One-axis grow (u_sign = 1) or shrink (u_sign = -1) of a mask
+        private const val MORPH_FRAG = """#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 outColor;
+uniform sampler2D u_tex;
+uniform vec2 u_step;
+uniform float u_sign;
+void main() {
+    float m = -1.0;
+    for (int i = -8; i <= 8; i++) m = max(m, u_sign * texture(u_tex, v_uv + u_step * float(i)).r);
+    outColor = vec4(u_sign * m, 0.0, 0.0, 1.0);
+}
+"""
+
+        private const val MASK_FRAG = """#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 outColor;
+uniform sampler2D u_motion;
+uniform sampler2D u_closed;
+void main() { outColor = vec4(max(texture(u_motion, v_uv).r, texture(u_closed, v_uv).r), 0.0, 0.0, 1.0); }
 """
 
         // 5-tap dilated depth (gates cloud drift from punching holes in the sky & keeps dark night sky)
