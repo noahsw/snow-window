@@ -262,24 +262,6 @@
       <div class="callout hidden" id="depthMsg"></div>
     </div>
 
-    <details class="card">
-      <summary class="label">Advanced</summary>
-      <label class="radio-row">
-        <input id="sceneDetailChk" type="checkbox" checked />
-        <span>
-          <strong>Real color in trees and leaves</strong><br />
-          <span style="color:var(--muted);">Lets leaves keep some of their real color. Off makes the snow whiter.</span>
-        </span>
-      </label>
-      <label class="radio-row">
-        <input id="naturalDriftChk" type="checkbox" checked />
-        <span>
-          <strong>Distant snowfall</strong><br />
-          <span style="color:var(--muted);">Snow falls all the way down the street, and each flake drifts on its own. Off brings back larger, closer flakes.</span>
-        </span>
-      </label>
-    </details>
-
     <div class="card">
       <div class="label">Optional Auto-Capture (Hard-Capped)</div>
       <label class="radio-row">
@@ -501,8 +483,6 @@ function renderState() {
   if ($('depthOccChk') && document.activeElement !== $('depthOccChk')) {
     $('depthOccChk').checked = state.depthOcclusion !== false;
   }
-  $('sceneDetailChk').checked = state.sceneDetail !== false;
-  $('naturalDriftChk').checked = state.naturalDrift !== false;
   renderTwinStatus(twinStatus);
 }
 
@@ -637,8 +617,6 @@ $('twinCompareBtn').onclick = () => sendPatch({ splitCompare: !state.splitCompar
 $('audioBtn').onclick = () => sendPatch({ audioEnabled: !state.audioEnabled }, true);
 $('autoCaptureChk').onchange = (e) => sendPatch({ autoCaptureTwins: e.target.checked }, true);
 $('depthOccChk').onchange = (e) => sendPatch({ depthOcclusion: e.target.checked }, true);
-$('sceneDetailChk').onchange = (e) => sendPatch({ sceneDetail: e.target.checked }, true);
-$('naturalDriftChk').onchange = (e) => sendPatch({ naturalDrift: e.target.checked }, true);
 $('genDepthBtn').onclick = async () => {
   const btn = $('genDepthBtn');
   const msg = $('depthMsg');

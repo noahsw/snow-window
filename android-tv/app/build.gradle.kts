@@ -67,5 +67,4 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.4.1")
     implementation("androidx.media3:media3-exoplayer-rtsp:1.4.1")
     testImplementation("junit:junit:4.13.2")
-    testImplementation("org.json:json:20240303") // android.jar only has stubs of org.json in unit tests
 }
