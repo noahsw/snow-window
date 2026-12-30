@@ -34,12 +34,13 @@ test('Snow Window HTTP API and views work end-to-end', async () => {
       assert.equal(res.headers.get('content-type'), 'image/jpeg');
     }
 
-    // State read, clamp, persist (including v1.1 nightMode & autoNudgeFallback)
+    // State read, clamp, persist (including v1.1 nightMode, autoNudgeFallback & v1.3 depthOcclusion)
     const s0 = await (await fetch(`${base}/api/state`)).json();
     assert.equal(s0.source, 'demo');
     assert.equal(s0.engineMode, 'twin');
     assert.equal(s0.nightMode, 'auto');
     assert.equal(s0.autoNudgeFallback, false);
+    assert.equal(s0.depthOcclusion, true);
 
     const s1 = await (
       await fetch(`${base}/api/state`, {
@@ -52,6 +53,7 @@ test('Snow Window HTTP API and views work end-to-end', async () => {
           preset: 'storm',
           nightMode: 'night',
           autoNudgeFallback: true,
+          depthOcclusion: false,
         }),
       })
     ).json();
@@ -61,17 +63,19 @@ test('Snow Window HTTP API and views work end-to-end', async () => {
     assert.equal(s1.preset, 'storm');
     assert.equal(s1.nightMode, 'night');
     assert.equal(s1.autoNudgeFallback, true);
+    assert.equal(s1.depthOcclusion, false);
     assert.ok(fs.existsSync(path.join(tmpDir, 'state.json')));
 
     const sInvalid = await (
       await fetch(`${base}/api/state`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ nightMode: 'invalid-mode', autoNudgeFallback: false }),
+        body: JSON.stringify({ nightMode: 'invalid-mode', autoNudgeFallback: false, depthOcclusion: true }),
       })
     ).json();
     assert.equal(sInvalid.nightMode, 'night');
     assert.equal(sInvalid.autoNudgeFallback, false);
+    assert.equal(sInvalid.depthOcclusion, true);
 
     // Network info returns valid QR SVGs
     const net = await (await fetch(`${base}/api/network`)).json();
@@ -82,6 +86,13 @@ test('Snow Window HTTP API and views work end-to-end', async () => {
     assert.ok(net.remoteQrSvg.includes('<svg'));
     assert.equal(net.hasCustomDayTwin, false);
     assert.equal(net.hasCustomNightTwin, false);
+    assert.equal(net.hasDepthMap, false);
+
+    // Depth map endpoints default to 404 on GET and 200 on DELETE
+    assert.equal((await fetch(`${base}/api/depth`)).status, 404);
+    const dDel = await fetch(`${base}/api/depth`, { method: 'DELETE' });
+    assert.equal(dDel.status, 200);
+    assert.equal((await dDel.json()).hasDepthMap, false);
 
     // Mask upload / get / delete
     const mUp = await (

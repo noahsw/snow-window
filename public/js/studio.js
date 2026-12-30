@@ -55,6 +55,7 @@ let networkInfo = null;
 let hasCustomTwin = false;
 let hasCustomDayTwin = false;
 let hasCustomNightTwin = false;
+let hasDepthMap = false;
 let isLoopback = true;
 let aiSecrets = {
   gemini: { configured: false, source: 'none', hint: null },
@@ -87,6 +88,7 @@ let state = {
   autoBuildupMinutes: 10,
   autoBuildupStartedAt: null,
   autoNudgeFallback: false,
+  depthOcclusion: true,
   audioEnabled: false,
   windVolume: 0.55,
   fireplaceVolume: 0.35,
@@ -221,6 +223,8 @@ function renderUiFromState() {
   });
   const swNudge = $('swNudgeFallback');
   if (swNudge) swNudge.checked = Boolean(state.autoNudgeFallback);
+  const swDepth = $('swDepthOcclusion');
+  if (swDepth) swDepth.checked = state.depthOcclusion !== false;
 
   // Sliders
   const bindVal = (slId, valId, value, fmt = pct) => {
@@ -292,6 +296,7 @@ async function loadNetworkInfo() {
     hasCustomDayTwin = Boolean(networkInfo.hasCustomDayTwin ?? networkInfo.hasCustomTwin);
     hasCustomNightTwin = Boolean(networkInfo.hasCustomNightTwin);
     hasCustomTwin = hasCustomDayTwin;
+    hasDepthMap = Boolean(networkInfo.hasDepthMap);
     isLoopback = networkInfo.isLoopback !== false;
     if (networkInfo.aiSecrets) {
       aiSecrets = networkInfo.aiSecrets;
@@ -304,6 +309,7 @@ async function loadNetworkInfo() {
     renderCameraStatus();
     renderWizardKeyUi();
     refreshWizardTwinPreview();
+    refreshWizardDepthPreview();
   } catch {
     // Non-fatal
   }
@@ -425,6 +431,26 @@ function refreshWizardTwinPreview() {
   }
 }
 
+function refreshWizardDepthPreview() {
+  const wrap = $('wizardDepthWrap');
+  const img = $('wizardDepthImg');
+  const badge = $('wizardDepthStatus');
+  const clearBtn = $('wizardDepthClearBtn');
+  if (!wrap || !img || !badge) return;
+  badge.classList.remove('is-detected', 'is-warn');
+  if (clearBtn) clearBtn.disabled = !hasDepthMap;
+  if (hasDepthMap) {
+    img.src = `/api/depth?t=${Date.now()}`;
+    wrap.classList.remove('hidden');
+    badge.classList.add('is-detected');
+    badge.textContent = 'Depth map active';
+  } else {
+    img.removeAttribute('src');
+    wrap.classList.add('hidden');
+    badge.textContent = 'Optional';
+  }
+}
+
 function openTwinWizard() {
   $('drawer').classList.remove('is-open');
   $('dockDrawerBtn').classList.remove('is-active');
@@ -433,6 +459,7 @@ function openTwinWizard() {
   $('wizardDoneRow').classList.add('hidden');
   captureWizardSnapshot();
   refreshWizardTwinPreview();
+  refreshWizardDepthPreview();
   loadNetworkInfo();
   const modal = $('twinWizardModal');
   modal.classList.add('is-open');
@@ -506,14 +533,18 @@ function connectWebSocket() {
       hasCustomDayTwin = Boolean(msg.hasCustomDayTwin ?? msg.hasCustomTwin);
       hasCustomNightTwin = Boolean(msg.hasCustomNightTwin);
       hasCustomTwin = hasCustomDayTwin;
+      hasDepthMap = Boolean(msg.hasDepthMap);
       engine.setState(state);
       syncMsePlayer();
       await reloadTwinAssets();
+      if (hasDepthMap) await engine.loadDepthUrl('/api/depth');
+      else engine.clearDepthMap();
       if (msg.hasCustomMask) {
         painter.loadFromUrl('/api/mask');
       }
       renderUiFromState();
       renderCameraStatus();
+      refreshWizardDepthPreview();
     } else if (msg.type === 'state' && msg.state) {
       const prevSource = state.source;
       state = { ...state, ...msg.state };
@@ -549,6 +580,12 @@ function connectWebSocket() {
       await reloadTwinAssets();
       refreshWizardTwinPreview();
       showToast(msg.source === 'demo' ? 'Reverted to demo snow twin' : `${msg.slot === 'night' ? 'Night' : 'Day'} Snow Twin updated live`);
+    } else if (msg.type === 'depthUpdated') {
+      hasDepthMap = Boolean(msg.hasDepthMap);
+      if (hasDepthMap) await engine.loadDepthUrl('/api/depth');
+      else engine.clearDepthMap();
+      refreshWizardDepthPreview();
+      showToast(hasDepthMap ? '3D Depth Map updated live' : '3D Depth Map cleared');
     } else if (msg.type === 'maskUpdated') {
       if (msg.cleared) {
         painter.clear({ broadcast: false });
@@ -829,6 +866,10 @@ function wireEvents() {
   });
   $('swNudgeFallback').addEventListener('change', (e) => {
     sendPatch({ autoNudgeFallback: e.target.checked }, { immediate: true });
+  });
+  $('swDepthOcclusion').addEventListener('change', (e) => {
+    sendPatch({ depthOcclusion: e.target.checked }, { immediate: true });
+    showToast(e.target.checked ? '3D depth occlusion enabled' : '3D depth occlusion disabled');
   });
 
   // Source switching
@@ -1120,6 +1161,70 @@ function wireEvents() {
     refreshWizardTwinPreview();
     $('wizardFeedback').classList.add('hidden');
     showToast('Reverted to demo Day & Night snow twins');
+  });
+
+  $('wizardDepthGenBtn').addEventListener('click', async () => {
+    const btn = $('wizardDepthGenBtn');
+    const feedback = $('wizardFeedback');
+    const useSaved = aiSecrets.anyConfigured && !wizardSwitchKey;
+    const rawKey = useSaved ? '' : $('wizardApiKeyInput').value.trim();
+    const saveKey = !useSaved && isLoopback && document.querySelector('input[name="keyStorage"]:checked')?.value === 'vault';
+    if (!useSaved && !rawKey) {
+      feedback.className = 'callout is-warn';
+      feedback.textContent = 'Paste a Gemini (AIza…) or OpenAI (sk-…) key on the right first to generate a 3D depth map.';
+      return;
+    }
+    btn.disabled = true;
+    btn.textContent = 'Generating 3D Depth…';
+    feedback.className = 'callout';
+    feedback.textContent = 'Generating pixel-aligned grayscale depth map (~10s, ~3¢)…';
+    try {
+      const snapshotDataUrl = wizardSnapshotDataUrl || engine.captureSnapshotDataUrl('image/jpeg', 0.92);
+      const payload = {
+        snapshotDataUrl,
+        ambientLuma: state.nightMode === 'night' ? 0.1 : 0.68,
+        provider: useSaved ? aiSecrets.defaultProvider || 'auto' : detectKeyProviderClient(rawKey) || 'auto',
+      };
+      if (rawKey) {
+        payload.apiKey = rawKey;
+        payload.saveKey = saveKey;
+      }
+      const res = await fetch('/api/depth/generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Depth generation failed');
+      if (rawKey) $('wizardApiKeyInput').value = '';
+      if (data.aiSecrets) {
+        aiSecrets = data.aiSecrets;
+        wizardSwitchKey = false;
+        renderWizardKeyUi();
+      }
+      hasDepthMap = true;
+      await engine.loadDepthUrl('/api/depth');
+      refreshWizardDepthPreview();
+      state = { ...state, depthOcclusion: true };
+      renderUiFromState();
+      feedback.className = 'callout is-ok';
+      feedback.textContent = `3D Depth Map active!${data.model ? ` (${data.model})` : ''} Distant snow now falls behind trees, houses & railings.`;
+      showToast('3D Depth Map active');
+    } catch (err) {
+      feedback.className = 'callout is-warn';
+      feedback.textContent = err.message;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Generate 3D Depth Map (~3¢)';
+    }
+  });
+
+  $('wizardDepthClearBtn').addEventListener('click', async () => {
+    await fetch('/api/depth', { method: 'DELETE' }).catch(() => {});
+    hasDepthMap = false;
+    engine.clearDepthMap();
+    refreshWizardDepthPreview();
+    showToast('3D Depth Map cleared');
   });
 
   // Sony TV & Remote tab

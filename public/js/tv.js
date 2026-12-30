@@ -33,7 +33,8 @@ let state = {
   autoBuildup: false,
   autoBuildupMinutes: 10,
   autoBuildupStartedAt: null,
-  autoNudgeFallback: true,
+  autoNudgeFallback: false,
+  depthOcclusion: true,
   audioEnabled: false,
   windVolume: 0.55,
   fireplaceVolume: 0.35,
@@ -157,6 +158,8 @@ function connectWs() {
       engine.setState(state);
       syncMsePlayer();
       await reloadTwins();
+      if (msg.hasDepthMap) await engine.loadDepthUrl('/api/depth');
+      else engine.clearDepthMap();
       if (msg.hasCustomMask) await loadMask();
       syncAudio();
     } else if (msg.type === 'state' && msg.state) {
@@ -192,6 +195,9 @@ function connectWs() {
         hasCustomDayTwin = true;
       }
       await reloadTwins();
+    } else if (msg.type === 'depthUpdated') {
+      if (msg.hasDepthMap) await engine.loadDepthUrl('/api/depth');
+      else engine.clearDepthMap();
     } else if (msg.type === 'maskUpdated') {
       if (msg.cleared) engine.setPaintMask(null);
       else await loadMask();
@@ -222,7 +228,7 @@ async function toggleFullscreen() {
 async function boot() {
   engine = new SnowWindowEngine($('tvCanvas'), {
     onAlignmentChange: (res) => {
-      if (res.consecutiveNudged >= 2 && state.autoNudgeFallback && state.engineMode === 'twin') {
+      if (res.consecutiveNudged >= 4 && state.autoNudgeFallback && state.engineMode === 'twin') {
         state = { ...state, engineMode: 'shader' };
         engine.setState(state);
       }

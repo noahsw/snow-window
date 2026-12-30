@@ -327,7 +327,7 @@ void main() {
 }
 `;
 
-// Program 3: 5-layer volumetric procedural GPU snowfall with LOCAL SCENE LIGHTING (OLED-friendly!)
+// Program 3: 5-layer volumetric procedural GPU snowfall with wind eddies, organic clumps, 3D depth occlusion & night light cones
 const SNOWFALL_FRAG_SRC = `#version 300 es
 precision highp float;
 in vec2 v_uv;
@@ -336,10 +336,14 @@ out vec4 outColor;
 uniform sampler2D u_video;
 uniform sampler2D u_snowTwin;
 uniform sampler2D u_snowTwinNight;
+uniform sampler2D u_depthMap;
 uniform int u_hasTwin;
 uniform int u_hasNightTwin;
+uniform int u_hasDepth;
+uniform int u_depthOcclusion;
 uniform vec2 u_uvScale;
 uniform vec2 u_uvOffset;
+uniform vec2 u_twinOffset;
 
 uniform vec2 u_resolution;
 uniform float u_time;
@@ -359,9 +363,13 @@ vec2 hash22(vec2 p) {
   return fract(sin(p) * 43758.5453123);
 }
 
-float snowLayer(vec2 uv, float scale, float speedMult, float windMult, float flutterAmt, float density, float softEdge, float seed) {
+float snowLayer(vec2 uv, float scale, float speedMult, float windMult, float flutterAmt, float density, float softEdge, float seed, float depthVal) {
   float effectiveWind = u_wind + u_gust;
-  vec2 p = uv * scale;
+  // Coherent swirling wind eddies so neighboring flakes drift together in waves
+  float eddyX = (sin(uv.y * 4.2 + u_time * 0.55 + uv.x * 2.5) * 0.020 + cos(uv.y * 8.4 - u_time * 0.35 + seed) * 0.010) * (0.3 + depthVal * 0.8);
+  float eddyY = sin(uv.x * 5.8 + u_time * 0.45 + seed * 0.5) * 0.008 * (0.3 + depthVal);
+
+  vec2 p = (uv + vec2(eddyX, eddyY)) * scale;
   p.y += u_fallOffset * speedMult;
   p.x -= u_windOffset * windMult;
 
@@ -374,20 +382,25 @@ float snowLayer(vec2 uv, float scale, float speedMult, float windMult, float flu
     vec2 rnd = hash22(nCell + seed);
     if (rnd.x > density) continue;
 
-    float phase = rnd.y * 6.2831853 + u_time * (0.9 + rnd.x * 1.4);
+    float phase = rnd.y * 6.2831853 + u_time * (0.9 + rnd.x * 1.6);
     float driftX = sin(phase) * flutterAmt;
     vec2 center = (rnd - 0.5) * 0.68 + vec2(driftX, 0.0);
 
     vec2 delta = (local - vec2(float(ox), 0.0)) - center;
-    float stretch = 1.0 + clamp(abs(effectiveWind) * 1.15, 0.0, 1.45);
-    float angle = -atan(effectiveWind * 0.65, 1.0);
+    float vx = effectiveWind * 0.72;
+    float vy = -speedMult * 0.9;
+    float stretch = 1.0 + clamp(length(vec2(vx, vy)) * (0.65 + u_nightBlend * 0.55), 0.0, 2.2);
+    float angle = atan(vx, max(0.08, -vy));
     float ca = cos(angle);
     float sa = sin(angle);
     vec2 rotDelta = vec2(delta.x * ca - delta.y * sa, delta.x * sa + delta.y * ca);
     rotDelta.y /= stretch;
 
-    float radius = (0.045 + 0.085 * u_flakeSize) * (0.72 + fract(rnd.x * 17.3) * 0.56);
-    float d = length(rotDelta);
+    // Subtle tumbling clump shape (non-circular organic silhouette)
+    float radius = (0.036 + 0.072 * u_flakeSize) * (0.68 + fract(rnd.x * 17.3) * 0.62);
+    float fa = atan(rotDelta.y, rotDelta.x) + phase * 0.35;
+    float wobble = depthVal > 0.88 ? 1.0 : (1.0 + 0.20 * sin(fa * 3.0 + rnd.x * 6.28) + 0.10 * cos(fa * 5.0 - rnd.y * 11.1));
+    float d = length(rotDelta) / wobble;
     float flake = smoothstep(radius, radius * softEdge, d);
     layerOut = max(layerOut, flake * (0.65 + 0.35 * rnd.y));
   }
@@ -401,36 +414,58 @@ void main() {
   vec2 aspectUv = v_uv;
   aspectUv.x *= u_resolution.x / max(1.0, u_resolution.y);
 
-  float density = clamp(0.16 + u_snowfall * 0.80, 0.0, 0.96);
+  vec2 mUv = clamp(v_uv * u_uvScale + u_uvOffset, 0.001, 0.999);
+  float sceneClose = 0.0;
+  float occActive = (u_hasDepth == 1 && u_depthOcclusion == 1) ? 1.0 : 0.0;
+  if (occActive > 0.5) {
+    sceneClose = dot(texture(u_depthMap, clamp(mUv + u_twinOffset, 0.001, 0.999)).rgb, vec3(0.299, 0.587, 0.114));
+  }
 
-  float l1 = snowLayer(aspectUv, 52.0, 0.42, 0.25, 0.07, density * 0.95, 0.35, 11.7) * 0.30;
-  float l2 = snowLayer(aspectUv, 32.0, 0.68, 0.48, 0.11, density * 0.85, 0.30, 29.3) * 0.46;
-  float l3 = snowLayer(aspectUv, 19.0, 1.05, 0.82, 0.16, density * 0.72, 0.25, 53.1) * 0.68;
-  float l4 = snowLayer(aspectUv, 11.5, 1.55, 1.25, 0.20, density * 0.52, 0.18, 77.9) * 0.82;
-  float l5 = snowLayer(aspectUv, 5.6, 2.35, 1.85, 0.24, density * 0.24, 0.04, 109.5) * 0.38;
+  float density = clamp(0.14 + u_snowfall * 0.82, 0.0, 0.96);
+
+  float o1 = occActive > 0.5 ? smoothstep(-0.08, 0.08, 0.14 - sceneClose * 0.88) : 1.0;
+  float o2 = occActive > 0.5 ? smoothstep(-0.08, 0.08, 0.32 - sceneClose * 0.88) : 1.0;
+  float o3 = occActive > 0.5 ? smoothstep(-0.08, 0.08, 0.54 - sceneClose * 0.88) : 1.0;
+  float o4 = occActive > 0.5 ? smoothstep(-0.08, 0.08, 0.76 - sceneClose * 0.88) : 1.0;
+  float o5 = occActive > 0.5 ? smoothstep(-0.08, 0.08, 0.94 - sceneClose * 0.88) : 1.0;
+
+  float l1 = snowLayer(aspectUv, 62.0, 0.42, 0.25, 0.08, density * 0.96, 0.35, 11.7, 0.14) * 0.30 * o1;
+  float l2 = snowLayer(aspectUv, 38.0, 0.68, 0.48, 0.12, density * 0.88, 0.30, 29.3, 0.32) * 0.46 * o2;
+  float l3 = snowLayer(aspectUv, 23.0, 1.05, 0.82, 0.16, density * 0.72, 0.24, 53.1, 0.54) * 0.66 * o3;
+  float l4 = snowLayer(aspectUv, 13.5, 1.55, 1.25, 0.20, density * 0.46, 0.16, 77.9, 0.76) * 0.76 * o4;
+  float l5 = snowLayer(aspectUv, 6.2, 2.35, 1.85, 0.22, density * 0.16, 0.04, 109.5, 0.94) * 0.24 * o5;
 
   float alpha = clamp((l1 + l2 + l3 + l4 + l5) * smoothstep(0.0, 0.18, u_snowfall), 0.0, 0.94);
   if (alpha < 0.004) discard;
 
-  // Sample local scene illumination behind each flake so porch lights warm flakes and night skies stay subtle
-  vec2 mUv = clamp(v_uv * u_uvScale + u_uvOffset, 0.001, 0.999);
-  vec3 bgSample = texture(u_video, mUv).rgb;
+  // 5-tap wide light spill so flakes flash warmly in porch lights & streetlamps and stay subtle against dark night sky
+  vec2 sp = vec2(0.032, 0.045);
+  vec3 bgC = texture(u_video, mUv).rgb;
+  vec3 bgL = texture(u_video, clamp(mUv + vec2(-sp.x, 0.0), 0.001, 0.999)).rgb;
+  vec3 bgR = texture(u_video, clamp(mUv + vec2(sp.x, 0.0), 0.001, 0.999)).rgb;
+  vec3 bgU = texture(u_video, clamp(mUv + vec2(0.0, sp.y), 0.001, 0.999)).rgb;
+  vec3 bgD = texture(u_video, clamp(mUv + vec2(0.0, -sp.y), 0.001, 0.999)).rgb;
+  vec3 spill = bgC * 0.36 + (bgL + bgR + bgU + bgD) * 0.16;
   if (u_hasNightTwin == 1 && u_nightBlend > 0.01) {
-    bgSample = mix(bgSample, texture(u_snowTwinNight, mUv).rgb, u_nightBlend);
+    vec3 nC = texture(u_snowTwinNight, mUv).rgb;
+    vec3 nSp = (texture(u_snowTwinNight, clamp(mUv + vec2(sp.x, 0.0), 0.001, 0.999)).rgb +
+                texture(u_snowTwinNight, clamp(mUv + vec2(-sp.x, 0.0), 0.001, 0.999)).rgb) * 0.5;
+    spill = mix(spill, nC * 0.55 + nSp * 0.45, u_nightBlend);
   } else if (u_hasTwin == 1 && u_nightBlend > 0.01) {
-    bgSample = mix(bgSample, texture(u_snowTwin, mUv).rgb * vec3(0.24, 0.30, 0.44), u_nightBlend);
+    spill = mix(spill, texture(u_snowTwin, mUv).rgb * vec3(0.24, 0.30, 0.44), u_nightBlend);
   }
-  float localLum = dot(bgSample, vec3(0.299, 0.587, 0.114));
-  float warmBias = clamp((bgSample.r - bgSample.b) * 1.4, 0.0, 1.0);
+  float localLum = dot(spill, vec3(0.299, 0.587, 0.114));
+  float warmBias = clamp((spill.r - spill.b) * 1.65, 0.0, 1.0);
+  float lightCone = smoothstep(0.10, 0.58, localLum);
 
   vec3 dayFlake = mix(vec3(0.76, 0.82, 0.90), vec3(0.97, 0.985, 1.0), clamp(u_ambient * 1.15, 0.35, 1.0));
-  vec3 nightCool = mix(vec3(0.32, 0.39, 0.52), vec3(0.78, 0.85, 0.96), smoothstep(0.08, 0.65, localLum));
-  vec3 nightWarm = vec3(1.0, 0.86, 0.64);
-  vec3 nightFlake = mix(nightCool, nightWarm, warmBias * 0.65 * smoothstep(0.15, 0.55, localLum));
+  vec3 nightCool = mix(vec3(0.28, 0.35, 0.48), vec3(0.84, 0.90, 0.98), lightCone);
+  vec3 nightWarm = vec3(1.0, 0.87, 0.64);
+  vec3 nightFlake = mix(nightCool, nightWarm, warmBias * 0.78 * smoothstep(0.12, 0.52, localLum));
 
   vec3 flakeColor = mix(dayFlake, nightFlake, u_nightBlend);
-  // Soften alpha slightly against dark OLED skies so flakes never look pasted on
-  float nightAlphaMod = mix(1.0, mix(0.62, 0.95, smoothstep(0.06, 0.55, localLum)), u_nightBlend);
+  float nearAmbient = (l4 + l5) > 0.05 ? 0.12 : 0.0;
+  float nightAlphaMod = mix(1.0, clamp(mix(0.20, 0.98, lightCone) + nearAmbient, 0.0, 1.0), u_nightBlend);
   outColor = vec4(flakeColor, alpha * nightAlphaMod);
 }
 `;
@@ -514,10 +549,10 @@ export class SnowWindowEngine {
       'u_motionCutout', 'u_lightingAdapt', 'u_splitCompare', 'u_splitPos',
     ]);
     this.snowUniforms = this._getUniforms(this.snowProg, [
-      'u_video', 'u_snowTwin', 'u_snowTwinNight', 'u_hasTwin', 'u_hasNightTwin',
-      'u_uvScale', 'u_uvOffset', 'u_resolution', 'u_time', 'u_snowfall', 'u_wind',
-      'u_windOffset', 'u_fallOffset', 'u_flakeSize', 'u_gust', 'u_ambient',
-      'u_nightBlend', 'u_splitCompare', 'u_splitPos',
+      'u_video', 'u_snowTwin', 'u_snowTwinNight', 'u_depthMap', 'u_hasTwin', 'u_hasNightTwin',
+      'u_hasDepth', 'u_depthOcclusion', 'u_uvScale', 'u_uvOffset', 'u_twinOffset',
+      'u_resolution', 'u_time', 'u_snowfall', 'u_wind', 'u_windOffset', 'u_fallOffset',
+      'u_flakeSize', 'u_gust', 'u_ambient', 'u_nightBlend', 'u_splitCompare', 'u_splitPos',
     ]);
 
     this.videoTex = createTexture(gl, 1, 1, [30, 36, 46, 255]);
@@ -525,6 +560,7 @@ export class SnowWindowEngine {
     this.snowTwinNightTex = createTexture(gl, 1, 1, [34, 46, 68, 255]);
     this.baseSnapTex = createTexture(gl, 1, 1, [120, 130, 140, 255]);
     this.paintMaskTex = createTexture(gl, 1, 1, [0, 0, 0, 0]);
+    this.depthMapTex = createTexture(gl, 1, 1, [0, 0, 0, 255]);
 
     this.bgWidth = 640;
     this.bgHeight = 360;
@@ -541,6 +577,7 @@ export class SnowWindowEngine {
 
     this.hasTwin = false;
     this.hasNightTwin = false;
+    this.hasDepthMap = false;
     this.hasMask = false;
     this.mediaWidth = 1280;
     this.mediaHeight = 720;
@@ -595,7 +632,8 @@ export class SnowWindowEngine {
       autoBuildup: false,
       autoBuildupMinutes: 10,
       autoBuildupStartedAt: null,
-      autoNudgeFallback: true,
+      autoNudgeFallback: false,
+      depthOcclusion: true,
     };
 
     this.time = 0;
@@ -702,8 +740,33 @@ export class SnowWindowEngine {
       this._uploadTextureSource(this.snowTwinNightTex, nightImg);
       this.hasNightTwin = true;
     }
+    this.clearDepthMap();
     this.resetBackground();
     return { clearImg, snowImg, nightImg };
+  }
+
+  clearDepthMap() {
+    const gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D, this.depthMapTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
+    this.hasDepthMap = false;
+  }
+
+  async loadDepthUrl(url) {
+    if (!url) {
+      this.clearDepthMap();
+      return false;
+    }
+    const stamp = `t=${Date.now()}`;
+    const fullUrl = `${url}${url.includes('?') ? '&' : '?'}${stamp}`;
+    const img = await this._loadImage(fullUrl).catch(() => null);
+    if (img) {
+      this._uploadTextureSource(this.depthMapTex, img);
+      this.hasDepthMap = true;
+      return true;
+    }
+    this.clearDepthMap();
+    return false;
   }
 
   clearTwins() {
@@ -1151,10 +1214,17 @@ export class SnowWindowEngine {
     gl.bindTexture(gl.TEXTURE_2D, this.snowTwinNightTex);
     gl.uniform1i(this.snowUniforms.u_snowTwinNight, 2);
 
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, this.depthMapTex);
+    gl.uniform1i(this.snowUniforms.u_depthMap, 3);
+
     gl.uniform1i(this.snowUniforms.u_hasTwin, this.hasTwin ? 1 : 0);
     gl.uniform1i(this.snowUniforms.u_hasNightTwin, this.hasNightTwin ? 1 : 0);
+    gl.uniform1i(this.snowUniforms.u_hasDepth, this.hasDepthMap ? 1 : 0);
+    gl.uniform1i(this.snowUniforms.u_depthOcclusion, this.state.depthOcclusion ? 1 : 0);
     gl.uniform2f(this.snowUniforms.u_uvScale, scale[0], scale[1]);
     gl.uniform2f(this.snowUniforms.u_uvOffset, offset[0], offset[1]);
+    gl.uniform2f(this.snowUniforms.u_twinOffset, this.twinOffset[0], this.twinOffset[1]);
     gl.uniform2f(this.snowUniforms.u_resolution, this.canvas.width, this.canvas.height);
     gl.uniform1f(this.snowUniforms.u_time, this.time);
     gl.uniform1f(this.snowUniforms.u_snowfall, this.state.snowfall);

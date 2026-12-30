@@ -5,6 +5,8 @@ const assert = require('node:assert/strict');
 const {
   DEFAULT_GEMINI_MODELS,
   DEFAULT_OPENAI_MODELS,
+  DEPTH_MAP_PROMPT,
+  generateDepthMap,
   supportsImageConfig,
   shouldFallback,
   getPrompt,
@@ -43,4 +45,12 @@ test('Day and Night prompts explicitly cover roofs/houses and trees without OLED
       assert.equal(p.includes('oled'), false, `Did not expect OLED jargon in ${tod}/${intensity}`);
     }
   }
+});
+
+test('DEPTH_MAP_PROMPT specifies grayscale foreground-white depth map and generateDepthMap is exported', () => {
+  const dp = DEPTH_MAP_PROMPT.toLowerCase();
+  assert.ok(dp.includes('grayscale') && dp.includes('depth map'), 'Expected grayscale depth map guidance');
+  assert.ok(dp.includes('#ffffff') || dp.includes('pure white'), 'Expected white foreground mapping');
+  assert.ok(dp.includes('#000000') || dp.includes('pure black'), 'Expected black far background mapping');
+  assert.equal(typeof generateDepthMap, 'function');
 });

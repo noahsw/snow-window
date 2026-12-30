@@ -25,6 +25,7 @@ data class SnowState(
     val autoNudgeFallback: Boolean = false,
     val autoCaptureTwins: Boolean = false,
     val autoCaptureCount: Int = 0,
+    val depthOcclusion: Boolean = true,
     val audioEnabled: Boolean = false,
     val windVolume: Float = 0.55f,
     val fireplaceVolume: Float = 0.35f,
@@ -84,6 +85,7 @@ data class SnowState(
             autoNudgeFallback = if (patch.has("autoNudgeFallback")) patch.optBoolean("autoNudgeFallback", autoNudgeFallback) else autoNudgeFallback,
             autoCaptureTwins = if (patch.has("autoCaptureTwins")) patch.optBoolean("autoCaptureTwins", autoCaptureTwins) else autoCaptureTwins,
             autoCaptureCount = newAutoCaptureCount,
+            depthOcclusion = if (patch.has("depthOcclusion")) patch.optBoolean("depthOcclusion", depthOcclusion) else depthOcclusion,
             audioEnabled = if (patch.has("audioEnabled")) patch.optBoolean("audioEnabled", audioEnabled) else audioEnabled,
             windVolume = optUnit("windVolume", windVolume),
             fireplaceVolume = optUnit("fireplaceVolume", fireplaceVolume),
@@ -112,6 +114,7 @@ data class SnowState(
         put("autoNudgeFallback", autoNudgeFallback)
         put("autoCaptureTwins", autoCaptureTwins)
         put("autoCaptureCount", autoCaptureCount)
+        put("depthOcclusion", depthOcclusion)
         put("audioEnabled", audioEnabled)
         put("windVolume", windVolume.toDouble())
         put("fireplaceVolume", fireplaceVolume.toDouble())

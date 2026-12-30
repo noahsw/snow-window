@@ -21,8 +21,8 @@ android {
         applicationId = "com.snowwindow.tv"
         minSdk = 26
         targetSdk = 34
-        versionCode = 7
-        versionName = "1.2.1"
+        versionCode = 8
+        versionName = "1.3.0"
     }
 
     if (hasReleaseSigning) {

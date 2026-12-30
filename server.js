@@ -7,7 +7,7 @@ const { WebSocketServer } = require('./lib/ws');
 const { TapoStreamManager } = require('./lib/tapo');
 const { getLanAddresses, discoverTvDevices } = require('./lib/discovery');
 const { generateQrSvg } = require('./lib/qr');
-const { generateSnowTwin, validateApiKey } = require('./lib/ai-snow');
+const { generateSnowTwin, generateDepthMap, validateApiKey } = require('./lib/ai-snow');
 const { SecretVault, detectProvider, scrubSecrets, isLoopbackRequest, VALID_PROVIDERS } = require('./lib/secrets');
 
 const ROOT_DIR = __dirname;
@@ -62,6 +62,7 @@ const DEFAULT_STATE = {
   stealthTv: true,
   nightMode: 'auto',         // 'auto' | 'day' | 'night'
   autoNudgeFallback: false,
+  depthOcclusion: true,
 };
 
 const VALID_SOURCES = new Set(['demo', 'tapo', 'webcam', 'upload']);
@@ -120,7 +121,7 @@ function sanitizeStateUpdate(current, patch) {
     next.autoBuildupMinutes = clamp(patch.autoBuildupMinutes, 0.5, 120, current.autoBuildupMinutes);
   }
 
-  const boolFields = ['splitCompare', 'autoBuildup', 'audioEnabled', 'stealthTv', 'autoNudgeFallback'];
+  const boolFields = ['splitCompare', 'autoBuildup', 'audioEnabled', 'stealthTv', 'autoNudgeFallback', 'depthOcclusion'];
   for (const field of boolFields) {
     if (field in patch) next[field] = Boolean(patch[field]);
   }
@@ -335,6 +336,27 @@ function createApp(options = {}) {
     }
   }
 
+  function findDepthFile() {
+    for (const ext of ['png', 'jpg', 'webp']) {
+      const candidate = path.join(dataDir, `depth-map.${ext}`);
+      if (fs.existsSync(candidate)) return candidate;
+    }
+    return null;
+  }
+
+  function clearDepthFile() {
+    for (const ext of ['png', 'jpg', 'webp']) {
+      try { fs.unlinkSync(path.join(dataDir, `depth-map.${ext}`)); } catch {}
+    }
+  }
+
+  function saveDepthFile(buffer, mimeType) {
+    clearDepthFile();
+    const outPath = path.join(dataDir, `depth-map.${extForMime(mimeType)}`);
+    fs.writeFileSync(outPath, buffer);
+    return outPath;
+  }
+
   let state = loadState();
   const vault = new SecretVault(dataDir);
   const tapo = new TapoStreamManager();
@@ -447,6 +469,7 @@ function createApp(options = {}) {
           hasCustomTwin: Boolean(allTwins.day),
           hasCustomDayTwin: Boolean(allTwins.day),
           hasCustomNightTwin: Boolean(allTwins.night),
+          hasDepthMap: Boolean(findDepthFile()),
           twinMeta: {
             day: allTwins.day ? { updatedAt: allTwins.day.updatedAt, intensity: allTwins.day.intensity, source: allTwins.day.source, hasBase: Boolean(allTwins.day.baseFile) } : null,
             night: allTwins.night ? { updatedAt: allTwins.night.updatedAt, intensity: allTwins.night.intensity, source: allTwins.night.source, hasBase: Boolean(allTwins.night.baseFile) } : null,
@@ -669,6 +692,100 @@ function createApp(options = {}) {
         });
       }
 
+      if (pathname === '/api/depth' && method === 'GET') {
+        const depthPath = findDepthFile();
+        if (!depthPath) {
+          return sendJson(res, 404, { error: 'No 3D depth map generated yet' });
+        }
+        return sendFile(res, depthPath, 'no-store');
+      }
+
+      if (pathname === '/api/depth/generate' && method === 'POST') {
+        const body = await readJsonBody(req).catch(() => ({}));
+        const snap = body.snapshotDataUrl ? parseDataUrl(body.snapshotDataUrl) : null;
+        let imageBuffer = snap ? snap.buffer : null;
+        let mimeType = snap ? snap.mimeType : 'image/jpeg';
+
+        if (!imageBuffer) {
+          const allTwins = loadTwinMetaAll();
+          const luma = body.ambientLuma !== undefined && body.ambientLuma !== null && Number.isFinite(Number(body.ambientLuma))
+            ? Number(body.ambientLuma)
+            : 0.68;
+          if (luma < 0.22 && allTwins.day) {
+            const p = path.join(dataDir, allTwins.day.snowFile);
+            if (fs.existsSync(p)) { imageBuffer = fs.readFileSync(p); mimeType = allTwins.day.snowMime || mimeForFile(p); }
+          } else if (luma < 0.22 && allTwins.night) {
+            const p = path.join(dataDir, allTwins.night.snowFile);
+            if (fs.existsSync(p)) { imageBuffer = fs.readFileSync(p); mimeType = allTwins.night.snowMime || mimeForFile(p); }
+          }
+        }
+        if (!imageBuffer && tapo.latestFrame) {
+          imageBuffer = tapo.latestFrame;
+          mimeType = 'image/jpeg';
+        }
+        if (!imageBuffer && fs.existsSync(demoClearFile)) {
+          imageBuffer = fs.readFileSync(demoClearFile);
+          mimeType = 'image/jpeg';
+        }
+        if (!imageBuffer) {
+          return sendJson(res, 400, { error: 'No snapshot available to generate depth map.' });
+        }
+
+        const rawKey = String(body.apiKey || '').trim();
+        let apiKey = null;
+        let provider = body.provider && body.provider !== 'auto' ? String(body.provider).toLowerCase().trim() : 'auto';
+        let savedToVault = false;
+
+        if (rawKey) {
+          const detected = detectProvider(rawKey);
+          provider = provider !== 'auto' ? provider : detected || 'gemini';
+          apiKey = rawKey;
+          if (body.saveKey === true && isLoopbackRequest(req) && VALID_PROVIDERS.has(provider)) {
+            vault.setKey(provider, rawKey);
+            savedToVault = true;
+          }
+        } else {
+          const resolved = vault.resolveKey(provider);
+          if (!resolved) {
+            return sendJson(res, 400, {
+              error: 'No API key configured. Paste a Gemini (AIza...) or OpenAI (sk-...) key in the Snow Twin Wizard first.',
+            });
+          }
+          apiKey = resolved.apiKey;
+          provider = resolved.provider;
+        }
+
+        const result = await generateDepthMap({
+          imageBuffer,
+          mimeType,
+          apiKey,
+          provider,
+          model: body.model,
+        });
+        saveDepthFile(result.buffer, result.mimeType);
+        state = sanitizeStateUpdate(state, { depthOcclusion: true });
+        saveState();
+        const ts = Date.now();
+        wss.broadcastJson({ type: 'state', state });
+        wss.broadcastJson({ type: 'depthUpdated', hasDepthMap: true, ts });
+        return sendJson(res, 200, {
+          ok: true,
+          hasDepthMap: true,
+          provider: result.provider || provider,
+          model: result.model,
+          savedToVault,
+          aiSecrets: isLoopbackRequest(req) ? vault.getPublicSummary() : undefined,
+          ts,
+        });
+      }
+
+      if (pathname === '/api/depth' && method === 'DELETE') {
+        clearDepthFile();
+        const ts = Date.now();
+        wss.broadcastJson({ type: 'depthUpdated', hasDepthMap: false, ts, cleared: true });
+        return sendJson(res, 200, { ok: true, hasDepthMap: false, ts });
+      }
+
       if (pathname === '/api/mask' && method === 'GET') {
         if (!fs.existsSync(maskFile)) {
           res.writeHead(404, { 'Content-Type': 'application/json' });
@@ -739,6 +856,7 @@ function createApp(options = {}) {
       hasCustomTwin: Boolean(allTwins.day),
       hasCustomDayTwin: Boolean(allTwins.day),
       hasCustomNightTwin: Boolean(allTwins.night),
+      hasDepthMap: Boolean(findDepthFile()),
       twinUpdatedAt: allTwins.day ? allTwins.day.updatedAt : 0,
       hasCustomMask: fs.existsSync(maskFile),
       serverTime: Date.now(),

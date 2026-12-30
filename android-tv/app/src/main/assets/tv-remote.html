@@ -238,6 +238,32 @@
     </div>
 
     <div class="card">
+      <div class="head-row">
+        <div class="label">3D Depth Map (Falling Snow Occlusion)</div>
+        <span class="pill" id="depthBadge">Optional</span>
+      </div>
+      <div class="snap-box">
+        <img id="depthPreviewImg" alt="3D Depth Map preview" class="hidden" />
+        <div class="snap-empty" id="depthPreviewEmpty">
+          <strong>No depth map yet</strong>
+          <span>Lets distant snow fall behind trees, houses &amp; railings while close flakes drift in front.</span>
+        </div>
+      </div>
+      <label class="radio-row">
+        <input id="depthOccChk" type="checkbox" checked />
+        <span>
+          <strong>Enable 3D depth occlusion</strong><br />
+          <span style="color:var(--muted);">Uses your Nano Banana 3 grayscale depth map (white = close, black = far sky).</span>
+        </span>
+      </label>
+      <div class="row">
+        <button class="btn primary" id="genDepthBtn" type="button">Generate 3D Depth Map (~3¢)</button>
+        <button class="btn" id="clearDepthBtn" type="button">Clear Depth</button>
+      </div>
+      <div class="callout hidden" id="depthMsg"></div>
+    </div>
+
+    <div class="card">
       <div class="label">Optional Auto-Capture (Hard-Capped)</div>
       <label class="radio-row">
         <input id="autoCaptureChk" type="checkbox" />
@@ -277,7 +303,7 @@ if (urlPin) sessionStorage.setItem('snow_pin', urlPin);
 
 let state = {};
 let secretInfo = { anyConfigured: false };
-let twinStatus = { hasDayTwin: false, hasNightTwin: false, detectedSlot: 'day', autoCaptureTwins: false, autoCaptureCount: 0, autoCaptureLimit: 2 };
+let twinStatus = { hasDayTwin: false, hasNightTwin: false, hasDepthMap: false, depthUpdatedAt: 0, depthOcclusion: true, detectedSlot: 'day', autoCaptureTwins: false, autoCaptureCount: 0, autoCaptureLimit: 2 };
 let previewSlot = null;
 let debounceTimer = null;
 let sse = null;
@@ -348,6 +374,36 @@ function renderAutoCaptureStatus() {
   }
 }
 
+function renderDepthStatus(forceReloadImg = false) {
+  const hasDepth = !!twinStatus.hasDepthMap;
+  const badge = $('depthBadge');
+  const img = $('depthPreviewImg');
+  const empty = $('depthPreviewEmpty');
+  const clearBtn = $('clearDepthBtn');
+  if (badge) {
+    badge.className = 'pill' + (hasDepth ? ' ok' : '');
+    badge.textContent = hasDepth ? 'Active on TV' : 'Optional';
+  }
+  if (clearBtn) clearBtn.disabled = !hasDepth;
+  if (img && empty) {
+    if (hasDepth) {
+      const stamp = twinStatus.depthUpdatedAt || Date.now();
+      const nextUrl = '/api/depth?pin=' + encodeURIComponent(pin) + '&t=' + (forceReloadImg ? Date.now() : stamp);
+      if (forceReloadImg || img.getAttribute('data-url') !== nextUrl) {
+        img.src = nextUrl;
+        img.setAttribute('data-url', nextUrl);
+      }
+      img.classList.remove('hidden');
+      empty.classList.add('hidden');
+    } else {
+      img.removeAttribute('src');
+      img.removeAttribute('data-url');
+      img.classList.add('hidden');
+      empty.classList.remove('hidden');
+    }
+  }
+}
+
 function renderTwinStatus(ts, forceReloadImg = false) {
   if (ts && typeof ts === 'object') twinStatus = { ...twinStatus, ...ts };
   const slot = previewSlot || (twinStatus.detectedSlot === 'night' ? 'night' : 'day');
@@ -382,6 +438,7 @@ function renderTwinStatus(ts, forceReloadImg = false) {
     'Day: ' + (twinStatus.hasDayTwin ? 'Active' : 'Not generated') +
     ' · Night: ' + (twinStatus.hasNightTwin ? 'Active' : 'Not generated') +
     ' · Light now: ' + (twinStatus.detectedSlot === 'night' ? 'Night' : 'Day');
+  renderDepthStatus(forceReloadImg);
   renderAutoCaptureStatus();
 }
 
@@ -412,6 +469,9 @@ function renderState() {
   document.querySelectorAll('[data-night]').forEach((b) => b.classList.toggle('active', b.dataset.night === nm));
   if ($('autoCaptureChk') && document.activeElement !== $('autoCaptureChk')) {
     $('autoCaptureChk').checked = !!state.autoCaptureTwins;
+  }
+  if ($('depthOccChk') && document.activeElement !== $('depthOccChk')) {
+    $('depthOccChk').checked = state.depthOcclusion !== false;
   }
   renderAutoCaptureStatus();
 }
@@ -547,6 +607,43 @@ $('twinCompareBtn').onclick = () => sendPatch({ splitCompare: !state.splitCompar
 $('audioBtn').onclick = () => sendPatch({ audioEnabled: !state.audioEnabled }, true);
 $('engineBtn').onclick = () => sendPatch({ engineMode: state.engineMode === 'shader' ? 'twin' : 'shader' }, true);
 $('autoCaptureChk').onchange = (e) => sendPatch({ autoCaptureTwins: e.target.checked }, true);
+$('depthOccChk').onchange = (e) => sendPatch({ depthOcclusion: e.target.checked }, true);
+$('genDepthBtn').onclick = async () => {
+  const btn = $('genDepthBtn');
+  const msg = $('depthMsg');
+  btn.disabled = true;
+  msg.className = 'callout';
+  msg.textContent = 'Generating 3D depth map (~10s, ~3¢)…';
+  try {
+    const saveKey = document.querySelector('input[name="saveMode"]:checked')?.value === 'vault';
+    const key = $('apiKeyInput').value.trim();
+    const res = await api('/api/depth/generate', {
+      method: 'POST', headers: headers(),
+      body: JSON.stringify({ apiKey: key || undefined, saveKey }),
+    });
+    if (key) $('apiKeyInput').value = '';
+    if (res.twinStatus) renderTwinStatus(res.twinStatus, true);
+    state.depthOcclusion = true;
+    renderState();
+    msg.className = 'callout ok';
+    msg.textContent = '3D Depth Map live on TV!' + (res.model ? ' (' + res.model + ')' : '') + ' Distant snow now falls behind trees & houses.';
+    refreshAll();
+  } catch (e) {
+    msg.className = 'callout warn';
+    msg.textContent = e.message;
+  } finally {
+    btn.disabled = false;
+  }
+};
+$('clearDepthBtn').onclick = async () => {
+  try {
+    const res = await api('/api/depth', { method: 'DELETE', headers: headers() });
+    if (res && res.twinStatus) renderTwinStatus(res.twinStatus, true);
+    const msg = $('depthMsg');
+    msg.className = 'callout ok';
+    msg.textContent = 'Depth map cleared — snowfall returned to unoccluded layering.';
+  } catch {}
+};
 
 $('camConnectBtn').onclick = async () => {
   const box = $('camStatus');

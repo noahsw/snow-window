@@ -47,6 +47,9 @@ object AiSnowClient {
         "deep" to "Exact pixel-aligned nighttime winter transformation of the attached photo from the identical camera angle, lens, and object positions. Even where the source frame is very dark, bury every visible house roof, pitched roofline, gable, eaves, porch roof, chimney cap, window ledge/sill, shed roof, patio, deck railing, fence top, lawn, and walkway under thick, deep, pillowy drifts of fresh winter snow, and weigh down every tree canopy, evergreen bough, shrub, hedge, and tree branch with heavy, bright caps of freshly fallen snow. Illuminate the entire scene with bright winter moonlight and luminous overcast twilight-blue skyglow so every snow-covered roofline, house, evergreen, and tree stands out clearly in crisp silvery-white and cool moonlit blue (never crushed to black), with warm golden amber porch light spilling across deep snowy contours and soft warm lit neighboring windows if visible. Realistic low-light winter photography. Do NOT draw falling snowflakes in the air, no text, no timestamps, no watermarks.",
     )
 
+    const val DEPTH_MAP_PROMPT =
+        "Generate a pixel-aligned grayscale relative depth map aligned 1:1 with every pixel of this photo. Encode closeness to the camera strictly as smooth linear brightness: pure white (#FFFFFF) for the closest foreground objects nearest the camera (porch railings, nearby pillars, overhangs, closest trees), smooth mid-gray (#999999 to #555555) for middle-distance yard, driveway, fences, shrubs, and nearby houses, dark gray (#333333 to #151515) for distant trees and far houses, and pure black (#000000) for the open sky and infinite horizon. Strip away ALL original colors, textures, lighting, shadows, and window reflections — output ONLY a clean, smooth, anti-aliased grayscale depth map where brighter is closer and darker is farther. No text, no borders, no watermarks."
+
     fun promptFor(intensity: String = "cozy", timeOfDay: String = "day"): String {
         val bank = if (timeOfDay == "night") NIGHT_PROMPTS else DAY_PROMPTS
         return bank[intensity] ?: bank["cozy"]!!
@@ -68,12 +71,34 @@ object AiSnowClient {
         val prompt = promptFor(intensity, timeOfDay)
         return try {
             if (provider == "openai") {
-                generateWithOpenAi(imageBytes, mimeType, prompt, cleanKey)
+                generateWithOpenAi(imageBytes, mimeType, prompt, cleanKey, quality = "high")
             } else {
-                generateWithGemini(imageBytes, mimeType, prompt, cleanKey)
+                generateWithGemini(imageBytes, mimeType, prompt, cleanKey, imageSize = "2K")
             }
         } catch (e: Exception) {
             throw RuntimeException(SecretUtils.scrubSecrets(e.message ?: "Image generation failed"))
+        }
+    }
+
+    fun generateDepthMap(
+        imageBytes: ByteArray,
+        mimeType: String = "image/jpeg",
+        apiKey: String,
+        preferredProvider: String = "auto",
+    ): TwinResult {
+        val cleanKey = apiKey.trim()
+        val provider = when {
+            preferredProvider == "gemini" || preferredProvider == "openai" -> preferredProvider
+            else -> SecretUtils.detectProvider(cleanKey) ?: "gemini"
+        }
+        return try {
+            if (provider == "openai") {
+                generateWithOpenAi(imageBytes, mimeType, DEPTH_MAP_PROMPT, cleanKey, quality = "medium")
+            } else {
+                generateWithGemini(imageBytes, mimeType, DEPTH_MAP_PROMPT, cleanKey, imageSize = "1K")
+            }
+        } catch (e: Exception) {
+            throw RuntimeException(SecretUtils.scrubSecrets(e.message ?: "Depth map generation failed"))
         }
     }
 
@@ -82,6 +107,7 @@ object AiSnowClient {
         mimeType: String,
         prompt: String,
         apiKey: String,
+        imageSize: String = "2K",
     ): TwinResult {
         var lastError = "Gemini image generation failed."
         for ((idx, model) in GEMINI_MODELS.withIndex()) {
@@ -101,7 +127,7 @@ object AiSnowClient {
                     "imageConfig",
                     JSONObject()
                         .put("aspectRatio", "16:9")
-                        .put("imageSize", "2K"),
+                        .put("imageSize", imageSize),
                 )
             }
 
@@ -164,6 +190,7 @@ object AiSnowClient {
         mimeType: String,
         prompt: String,
         apiKey: String,
+        quality: String = "high",
     ): TwinResult {
         val ext = if (mimeType.contains("png")) "png" else "jpg"
         var lastError = "OpenAI image generation failed."
@@ -189,7 +216,7 @@ object AiSnowClient {
                 field("model", model)
                 field("prompt", prompt)
                 field("size", "1536x1024")
-                field("quality", "high")
+                field("quality", quality)
 
                 out.writeBytes("--$boundary\r\n")
                 out.writeBytes("Content-Disposition: form-data; name=\"image\"; filename=\"snapshot.$ext\"\r\n")

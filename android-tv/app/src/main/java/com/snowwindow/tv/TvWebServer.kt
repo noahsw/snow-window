@@ -34,6 +34,7 @@ class TvWebServer(
         fun captureSnapshotJpeg(): ByteArray?
         fun getAmbientLuma(): Float
         fun onTwinUpdated(slot: String)
+        fun onDepthUpdated()
     }
 
     private fun sniffImageMime(bytes: ByteArray): String =
@@ -46,13 +47,17 @@ class TvWebServer(
     private fun buildTwinStatusJson(): JSONObject {
         val dayFile = File(context.filesDir, "snow-twin.img")
         val nightFile = File(context.filesDir, "snow-twin-night.img")
+        val depthFile = File(context.filesDir, "depth-map.img")
         val luma = callbacks.getAmbientLuma()
         val st = callbacks.getState()
         return JSONObject()
             .put("hasDayTwin", dayFile.exists())
             .put("hasNightTwin", nightFile.exists())
+            .put("hasDepthMap", depthFile.exists())
             .put("dayUpdatedAt", if (dayFile.exists()) dayFile.lastModified() else 0L)
             .put("nightUpdatedAt", if (nightFile.exists()) nightFile.lastModified() else 0L)
+            .put("depthUpdatedAt", if (depthFile.exists()) depthFile.lastModified() else 0L)
+            .put("depthOcclusion", st.depthOcclusion)
             .put("ambientLuma", luma.toDouble())
             .put("detectedSlot", AutoCapturePolicy.resolveSlot("auto", luma))
             .put("autoCaptureTwins", st.autoCaptureTwins)
@@ -403,6 +408,72 @@ class TvWebServer(
                     callbacks.onTwinUpdated(slotParam)
                     broadcastEvent("twin", buildTwinStatusJson())
                     sendJson(200, JSONObject().put("ok", true).put("twinStatus", buildTwinStatusJson()))
+                }
+                path == "/api/depth" && method == "GET" -> {
+                    val f = File(context.filesDir, "depth-map.img")
+                    if (f.exists()) {
+                        val bytes = f.readBytes()
+                        send(200, "OK", sniffImageMime(bytes), bytes)
+                    } else {
+                        sendJson(404, JSONObject().put("error", "No 3D depth map generated yet."))
+                    }
+                }
+                path == "/api/depth/generate" && method == "POST" -> {
+                    val body = if (bodyBytes.isNotEmpty()) JSONObject(String(bodyBytes, Charsets.UTF_8)) else JSONObject()
+                    val rawKey = body.optString("apiKey", "").trim()
+                    val saveKey = body.optBoolean("saveKey", false)
+
+                    val resolved: Pair<String, String> = if (rawKey.isNotEmpty()) {
+                        val prov = SecretUtils.detectProvider(rawKey) ?: "gemini"
+                        if (saveKey) vault.saveApiKey(prov, rawKey)
+                        prov to rawKey
+                    } else {
+                        vault.resolveApiKey()
+                            ?: return sendJson(400, JSONObject().put("error", "Paste a Gemini (AIza...) or OpenAI (sk-...) key above first (or save one)."))
+                    }
+
+                    // At night, prefer an existing Snow Twin (clearer roofs/trees/railings) before raw low-light capture
+                    val srcBytes: ByteArray = if (callbacks.getAmbientLuma() < 0.22f) {
+                        val dayFile = File(context.filesDir, "snow-twin.img")
+                        val nightFile = File(context.filesDir, "snow-twin-night.img")
+                        when {
+                            dayFile.exists() -> dayFile.readBytes()
+                            nightFile.exists() -> nightFile.readBytes()
+                            else -> callbacks.captureSnapshotJpeg()
+                                ?: return sendJson(500, JSONObject().put("error", "Could not capture TV frame."))
+                        }
+                    } else {
+                        callbacks.captureSnapshotJpeg()
+                            ?: return sendJson(500, JSONObject().put("error", "Could not capture TV frame."))
+                    }
+
+                    val result = AiSnowClient.generateDepthMap(
+                        imageBytes = srcBytes,
+                        mimeType = sniffImageMime(srcBytes),
+                        apiKey = resolved.second,
+                        preferredProvider = resolved.first,
+                    )
+                    File(context.filesDir, "depth-map.img").writeBytes(result.bytes)
+                    callbacks.updateState(JSONObject().put("depthOcclusion", true))
+                    callbacks.onDepthUpdated()
+                    val twinStatus = buildTwinStatusJson()
+                    broadcastEvent("twin", twinStatus)
+                    sendJson(
+                        200,
+                        JSONObject()
+                            .put("ok", true)
+                            .put("provider", result.provider)
+                            .put("model", result.model)
+                            .put("savedToVault", rawKey.isNotEmpty() && saveKey)
+                            .put("twinStatus", twinStatus),
+                    )
+                }
+                path == "/api/depth" && method == "DELETE" -> {
+                    File(context.filesDir, "depth-map.img").delete()
+                    callbacks.onDepthUpdated()
+                    val twinStatus = buildTwinStatusJson()
+                    broadcastEvent("twin", twinStatus)
+                    sendJson(200, JSONObject().put("ok", true).put("twinStatus", twinStatus))
                 }
                 else -> sendJson(404, JSONObject().put("error", "Not found"))
             }

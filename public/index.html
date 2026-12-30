@@ -124,6 +124,13 @@
               <span class="switch-track"></span>
             </label>
           </div>
+          <div class="switch-row" style="margin-top:2px;">
+            <span class="helper-text" style="color:var(--ink);">3D depth occlusion for falling snow</span>
+            <label class="switch">
+              <input id="swDepthOcclusion" type="checkbox" checked />
+              <span class="switch-track"></span>
+            </label>
+          </div>
         </div>
 
         <div class="section">
@@ -396,6 +403,17 @@
           </div>
           <div class="wizard-preview-frame" id="wizardTwinPreviewWrap">
             <img id="wizardTwinPreviewImg" alt="Generated Snow Twin preview" />
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px;">
+            <div class="section-label">3D Depth Map (Snow Behind Trees)</div>
+            <span class="detect-badge" id="wizardDepthStatus">Optional</span>
+          </div>
+          <div class="wizard-preview-frame hidden" id="wizardDepthWrap" style="max-height:118px;">
+            <img id="wizardDepthImg" alt="3D Depth Map preview" />
+          </div>
+          <div class="btn-row">
+            <button class="btn" id="wizardDepthGenBtn" type="button">Generate 3D Depth Map (~3¢)</button>
+            <button class="btn" id="wizardDepthClearBtn" type="button" disabled>Clear Depth</button>
           </div>
           <div class="callout">
             <strong>Tip:</strong> Only re-run this if your camera is bumped or moved. Day &amp; evening light changes adapt automatically in real time.

@@ -11,14 +11,14 @@ Zero npm runtime dependencies. OpenGL ES 3.0 / WebGL2 GPU rendering. Strict Brin
 Built specifically for **Sony Bravia 4K UR2** (Android TV 9 / API 28) and **Sony XR-55A80J OLED** (Google TV / API 29+) — and any Android TV / Google TV running Android 8.0+ (API 26+):
 
 - **Hardware RTSP Decoding:** `Media3 ExoPlayer` decodes the Tapo C120's H.264 stream over TCP straight into an OpenGL `SurfaceTexture` (near-zero CPU copy), with **automatic `stream1 → stream2` fallback** after 3 failed attempts when dual Sony TVs share one camera.
-- **Locked-60fps 1080p → Sony X1/XR 4K Upscale:** OpenGL ES 3.0 composite shader with aspect-ratio cover UV cropping + **1,400 locally scene-lit instanced snowflakes** in a single draw call (warm porch-light glow, muted OLED night sky contrast) + crystalline window frost.
+- **Locked-60fps 1080p → Sony X1/XR 4K Upscale:** OpenGL ES 3.0 composite shader with aspect-ratio cover UV cropping + **3,200 tumbling, wind-swirled instanced snowflakes** in a single draw call (velocity-aligned shutter motion blur, power-law depth stratification with soft near-lens bokeh, 5-tap wide porch-light/streetlight halos, muted dark night sky) + optional **3D depth map occlusion** + crystalline window frost.
 - **Day + Night Snow Twins & Native Screensaver:** Supports separate Day and Night Snow Twin slots (`auto` / `day` / `night` crossfade), **persistent `state.json`** across TV restarts, and a native **`DreamService` screensaver** selectable under **Settings → System → Ambient Mode / Screen Saver → Snow Window**.
 - **No Typing Passwords With a TV Remote:** Serves a mobile setup & couch remote with **live Server-Sent Events (SSE)** sync, **QR code + 4-digit Pairing PIN** (`PinGuard` constant-time checks with 60s per-IP lockout after 6 wrong attempts, HTTP `429`), and D-pad **New PIN** rotation.
 - **Built-In Demo Backyard:** Launches immediately with pixel-locked **Day** and **Night** snowy backyard demo assets before you even connect a camera.
 
 ### Install the APK via ADB (~2 minutes per TV)
 
-1. Download **`snow-window-tv-v1.2.1.apk`** from the [GitHub Releases](https://github.com/noahsw/snow-window/releases) page (built automatically by GitHub Actions on every `v*` tag with a persistent release signing key so future versions upgrade in place without wiping your settings or Snow Twins).
+1. Download **`snow-window-tv-v1.3.0.apk`** from the [GitHub Releases](https://github.com/noahsw/snow-window/releases) page (built automatically by GitHub Actions on every `v*` tag with a persistent release signing key so future versions upgrade in place without wiping your settings or Snow Twins).
 2. On your Sony TV:
    - Go to **Settings → System → About → Android TV OS build** and press **OK 7 times** to unlock Developer Options.
    - Open **Settings → System → Developer Options** and enable **USB debugging** (and **Network debugging** if shown).
@@ -27,12 +27,12 @@ Built specifically for **Sony Bravia 4K UR2** (Android TV 9 / API 28) and **Sony
    ```bash
    adb connect <tv-ip>:5555
    # Accept the "Allow USB debugging?" prompt on your Sony TV screen
-   adb install -r snow-window-tv-v1.2.1.apk
+   adb install -r snow-window-tv-v1.3.0.apk
    ```
 4. Launch **Snow Window** from your Sony TV app row (or choose **Snow Window** as your Sony TV Screensaver under **Settings → System → Ambient Mode / Screen Saver**).
 5. Scan the **QR code** shown on your TV with your phone to:
    - Connect your **Tapo C120** (*Camera Settings → Advanced Settings → Camera Account* in the Tapo app), and
-   - Create your **Day & optional Night AI Snow Twins** (defaults to **Auto** slot matching current lighting, shows the live frame alongside the generated Snow Twin preview, RAM-only default, encrypted local vault option, optional 2-image hard-capped Auto-Capture, or free manual upload).
+   - Create your **Day & optional Night AI Snow Twins** (defaults to **Auto** slot matching current lighting, shows the live frame alongside the generated Snow Twin preview, RAM-only default, encrypted local vault option, optional 2-image hard-capped Auto-Capture, or free manual upload), plus an optional **1-click 3D Depth Map (~3¢)** so distant snow falls *behind* trees, houses, and railings.
 
 ### Sony TV Remote Shortcuts
 - **Left / Right:** Cycle weather presets (`Light Flurries`, `Cozy Snow`, `Heavy Drift`, `Blizzard Buildup`, `Morning After`)
@@ -70,10 +70,11 @@ npm run install-ffmpeg   # or: brew install ffmpeg
 
 ---
 
-## How the 1-Image AI Snow Twin Works (v1.2.1 Nano Banana 3 & GPT Image 2.6)
+## How the 1-Image AI Snow Twin & 3D Depth Occlusion Work (v1.3.0)
 
-Since a mounted Tapo C120 stays pointed at the same scene, you only generate **one** camera-locked snowy photo per lighting slot (**Day Twin**, plus an optional **Night Twin** for darker evening lighting) using **`gemini-nano-banana-3` (native 2K 16:9, falling back to `gemini-nano-banana-2.1` / `gemini-2.5-flash-image`)** or **`gpt-image-2.6-sunburst` (high quality, falling back to `gpt-image-2.6-flare`)**. The slot defaults to **Auto** (matches current brightness automatically), both the Web Studio and TV phone companion display the generated Snow Twin right alongside the live camera frame, and optional **Auto-Capture** (off by default) can fill a missing Day or Night slot after 5 continuous minutes of steady lighting with a **hard lifetime cap of 2 images total** (~5¢ each):
-- **Real-time lighting tracking & scene-lit flakes:** Compares live camera brightness/color against the base snapshot so clouds, dusk, and headlights tint the snow naturally — while falling snowflakes sample the local scene behind them to glow warmly near porch lights and stay muted against dark night skies.
+Since a mounted Tapo C120 stays pointed at the same scene, you only generate **one** camera-locked snowy photo per lighting slot (**Day Twin**, plus an optional **Night Twin** for darker evening lighting) using **`gemini-nano-banana-3` (native 2K 16:9, falling back to `gemini-nano-banana-2.1` / `gemini-2.5-flash-image`)** or **`gpt-image-2.6-sunburst` (high quality, falling back to `gpt-image-2.6-flare`)**. You can also generate an optional **1-click 3D Depth Map** (`1K` / `medium` quality, ~3¢ via Nano Banana 3) so distant snow falls *behind* trees, houses, and railings while close flakes drift in front. The slot defaults to **Auto** (matches current brightness automatically), both the Web Studio and TV phone companion display live previews, and optional **Auto-Capture** (off by default) can fill a missing Day or Night slot after 5 continuous minutes of steady lighting with a **hard lifetime cap of 2 images total** (~5¢ each):
+- **Real-time lighting tracking & tumbling light-cone snow:** Compares live camera brightness/color against the base snapshot so clouds, dusk, and headlights tint the snow naturally — while falling irregular snow clumps swirl in coherent wind eddies, streak along their velocity vector, glow warmly inside 5-tap porch-light/streetlight spill cones, and stay subtle against dark night skies.
+- **3D depth map occlusion (optional):** Pixel-aligned grayscale depth map (`white = close foreground`, `black = far sky`) softly occludes distant snow layers behind nearby roofs, branches, and railings (toggleable in both TV phone companion and Web Studio).
 - **Camera stability & nudge recovery:** Periodic brightness-invariant Sobel edge NCC alignment auto-corrects micro-shifts (`±3px` sub-pixel UV offset) during daylight. Auto-fallback to **Shader Mode** is off by default and skips dark night frames so your generated twin stays visible.
 - **Jitter-free live motion pass-through:** A 9-tap soft-erosion motion cutout punches moving people, cars, pets, and birds cleanly through the snow while suppressing tree-branch flutter.
 - **Progressive 0% → 100% buildup:** Organic drift noise dusts grass tips and railing tops first before burying the ground.

@@ -194,6 +194,10 @@ class MainActivity : Activity() {
                         }
                     }
                 }
+                override fun onDepthUpdated() {
+                    renderer.requestTwinReload()
+                    showToast(if (File(filesDir, "depth-map.img").exists()) "3D Depth Map updated!" else "3D Depth Map cleared")
+                }
             },
         )
         webServer.start()
@@ -252,13 +256,17 @@ class MainActivity : Activity() {
             applyState(state.copy(autoCaptureCount = nextCount, engineMode = "twin", nightMode = "auto"), announce = false)
             renderer.requestTwinReload()
             if (::webServer.isInitialized) {
+                val depthFile = File(filesDir, "depth-map.img")
                 webServer.broadcastEvent(
                     "twin",
                     JSONObject()
                         .put("hasDayTwin", File(filesDir, "snow-twin.img").exists())
                         .put("hasNightTwin", File(filesDir, "snow-twin-night.img").exists())
+                        .put("hasDepthMap", depthFile.exists())
                         .put("dayUpdatedAt", File(filesDir, "snow-twin.img").lastModified())
                         .put("nightUpdatedAt", File(filesDir, "snow-twin-night.img").lastModified())
+                        .put("depthUpdatedAt", if (depthFile.exists()) depthFile.lastModified() else 0L)
+                        .put("depthOcclusion", state.depthOcclusion)
                         .put("ambientLuma", renderer.latestAmbientLuma.toDouble())
                         .put("detectedSlot", AutoCapturePolicy.resolveSlot("auto", renderer.latestAmbientLuma))
                         .put("autoCaptureTwins", state.autoCaptureTwins)

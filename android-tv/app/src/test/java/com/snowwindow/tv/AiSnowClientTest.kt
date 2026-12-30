@@ -44,4 +44,20 @@ class AiSnowClientTest {
             }
         }
     }
+
+    @Test
+    fun `depth map prompt specifies grayscale depth output and SnowState defaults depthOcclusion true`() {
+        val dp = AiSnowClient.DEPTH_MAP_PROMPT.lowercase()
+        assertTrue("Expected grayscale depth map guidance", dp.contains("grayscale") && dp.contains("depth map"))
+        assertTrue("Expected white foreground mapping", dp.contains("#ffffff") || dp.contains("pure white"))
+        assertTrue("Expected black far mapping", dp.contains("#000000") || dp.contains("pure black"))
+
+        val s0 = SnowState()
+        assertTrue(s0.depthOcclusion)
+        val sOff = s0.copy(depthOcclusion = false)
+        assertFalse(sOff.depthOcclusion)
+        for (p in SnowPresets.ALL) {
+            assertFalse("Preset ${p.id} should preserve depthOcclusion", p.apply(sOff).depthOcclusion)
+        }
+    }
 }
