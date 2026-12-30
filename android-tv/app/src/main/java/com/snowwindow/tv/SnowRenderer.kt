@@ -125,6 +125,7 @@ class SnowRenderer(
     private var detailTex = 0
     private var detailFbo = 0
     private var lastDetailNs = 0L
+    private var detailSamples = 0
     private var lastSceneDetail = false
     private var bgIdx = 0
     private var lowTex = 0
@@ -307,6 +308,7 @@ class SnowRenderer(
         detailTex = createRgbaTex(morphW, morphH)
         detailFbo = createFbo(detailTex)
         lastDetailNs = 0L
+        detailSamples = 0
         skyTex = createRgbaTex(bgW, bgH)
         skyFbo = createFbo(skyTex)
         noiseTex = createRgbaTex(noiseW, noiseH)
@@ -472,7 +474,13 @@ class SnowRenderer(
         drawTo(scratchFbo, bgW, bgH)
         GLES30.glUseProgram(blitProg)
         bindTex(0, scratchTex, blitProg, "u_tex")
+        // Averaged over about a minute, so the real colours that show through do not come and go with the wind
+        detailSamples++
+        GLES30.glEnable(GLES30.GL_BLEND)
+        GLES30.glBlendFunc(GLES30.GL_CONSTANT_ALPHA, GLES30.GL_ONE_MINUS_CONSTANT_ALPHA)
+        GLES30.glBlendColor(0f, 0f, 0f, maxOf(1f / detailSamples, 0.03f))
         drawTo(detailFbo, morphW, morphH)
+        GLES30.glDisable(GLES30.GL_BLEND)
         // How finely textured each area is overall: high for trees and hedges, low for a road
         coarseAverage(detailTex, morphW, morphH, leafyFbo)
     }
@@ -611,7 +619,10 @@ class SnowRenderer(
             bindTex(1, sourceTex, bgProg, "u_video")
             drawTo(steadyFbo[nextSteady], srcW, srcH)
             steadyIdx = nextSteady
-            if (resetNow) habitNeedsReset = true
+            if (resetNow) {
+                habitNeedsReset = true
+                detailSamples = 0
+            }
             if (resetNow || nowNs - lastDetailNs >= 1_000_000_000L) {
                 lastDetailNs = nowNs
                 renderSceneDetail(st.motionCutout)
@@ -1234,7 +1245,7 @@ void main() {
 
     // Colourful detail (leaves, tiles) may show; dark overhead wires would only blur against their snowy copies
     float detail = texture(u_detail, v_uv).r * u_detailAmount * smoothstep(0.06, 0.22, saturation(texture(u_scene, v_uv).rgb));
-    outColor = vec4(max(moving, detail * (1.0 - 0.5 * stirring)), 0.0, 0.0, 1.0);
+    outColor = vec4(max(moving, detail), 0.0, 0.0, 1.0);
 }
 """
 
