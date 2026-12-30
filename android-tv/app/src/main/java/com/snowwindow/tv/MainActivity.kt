@@ -75,7 +75,7 @@ class MainActivity : Activity() {
         }
 
         rtspPlayer = TapoRtspPlayer(this) { statusJson ->
-            if (::webServer.isInitialized) webServer.broadcastEvent("camera", statusJson)
+            if (::webServer.isInitialized) webServer.broadcastEvent("camera", withSavedViews(statusJson))
             onCameraStatus(statusJson.optString("status"))
         }
 
@@ -161,9 +161,11 @@ class MainActivity : Activity() {
                     renderer.triggerGust(0.95f, dir)
                     showToast("Wind gust")
                 }
-                override fun getCameraStatus(): JSONObject = rtspPlayer.getStatusJson()
+                override fun getCameraStatus(): JSONObject = withSavedViews(rtspPlayer.getStatusJson())
                 override fun connectTapo(config: TapoConfig): JSONObject {
                     uiHandler.post { announceCamera = true }
+                    val previousHost = rtspPlayer.getStatusJson().optString("host")
+                    if (previousHost.isNotEmpty() && previousHost != config.host) renderer.clearSavedViews()
                     rtspPlayer.connect(config)
                     applyState(state.copy(source = "tapo"), announce = false)
                     return rtspPlayer.getStatusJson()
@@ -245,6 +247,8 @@ class MainActivity : Activity() {
         override fun onProgress(status: JSONObject) = webServer.broadcastEvent("make", status)
         override fun onPicture(slot: String, key: Pair<String, String>, keepKey: Boolean) {
             if (keepKey) vault.saveApiKey(key.first, key.second)
+            // Saved pictures of the old view would not line up with the new snow
+            renderer.clearSavedViews()
             renderer.requestTwinReload()
             uiHandler.post {
                 applyState(
@@ -260,6 +264,10 @@ class MainActivity : Activity() {
             webServer.broadcastEvent("twin", webServer.buildTwinStatusJson())
         }
     }
+
+    private fun withSavedViews(camera: JSONObject): JSONObject = camera
+        .put("showingSavedView", renderer.showingSavedView)
+        .put("savedViewCount", renderer.savedViewCount())
 
     private fun checkAutoCapture() {
         val st = state
