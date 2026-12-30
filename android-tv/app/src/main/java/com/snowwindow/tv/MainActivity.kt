@@ -75,7 +75,7 @@ class MainActivity : Activity() {
         }
 
         rtspPlayer = TapoRtspPlayer(this) { statusJson ->
-            if (::webServer.isInitialized) webServer.broadcastEvent("camera", statusJson)
+            if (::webServer.isInitialized) webServer.broadcastEvent("camera", withSavedViews(statusJson))
             val stStr = statusJson.optString("status")
             if (stStr == "live") {
                 val fb = statusJson.optBoolean("fallbackActive", false)
@@ -161,8 +161,10 @@ class MainActivity : Activity() {
                     renderer.triggerGust(0.95f, dir)
                     showToast("Wind gust")
                 }
-                override fun getCameraStatus(): JSONObject = rtspPlayer.getStatusJson()
+                override fun getCameraStatus(): JSONObject = withSavedViews(rtspPlayer.getStatusJson())
                 override fun connectTapo(config: TapoConfig): JSONObject {
+                    val previousHost = rtspPlayer.getStatusJson().optString("host")
+                    if (previousHost.isNotEmpty() && previousHost != config.host) renderer.clearSavedViews()
                     rtspPlayer.connect(config)
                     applyState(state.copy(source = "tapo"), announce = false)
                     showToast("Connecting to Tapo C120…")
@@ -213,6 +215,10 @@ class MainActivity : Activity() {
 
         autoCaptureExecutor.scheduleWithFixedDelay({ checkAutoCapture() }, 60L, 60L, TimeUnit.SECONDS)
     }
+
+    private fun withSavedViews(camera: JSONObject): JSONObject = camera
+        .put("showingSavedView", renderer.showingSavedView)
+        .put("savedViewCount", renderer.savedViewCount())
 
     private fun checkAutoCapture() {
         val st = state
