@@ -526,7 +526,7 @@ function renderHome() {
   const trouble = camera && (cam.status === 'error' || (cam.status === 'reconnecting' && cam.reconnectAttempt > 1));
   const moved = camera && !trouble && align && align.status === 'nudged' && hasPicture();
   show('homeAlert', trouble || moved);
-  if (trouble) setText('homeAlert', cam.message);
+  if (trouble) setText('homeAlert', cam.message + (cam.showingSavedView ? ' Showing a saved view for now.' : ''));
   else if (moved) setText('homeAlert', 'Your camera seems to have moved, so the snow may not line up. If it did, tap “I moved the camera” below.');
   setText('viewText', !camera ? 'Showing the demo yard.'
     : hasPicture() ? 'Showing your own yard.'
@@ -643,6 +643,7 @@ function renderDiagnostics() {
     'Camera': cam.status + (cam.redactedUrl ? ' ' + cam.redactedUrl : ''),
     'Camera video': cam.videoWidth + 'x' + cam.videoHeight + (cam.fallbackActive ? ' (fallback)' : ''),
     'Reconnect attempts': cam.reconnectAttempt,
+    'Saved views': (cam.savedViewCount || 0) + (cam.showingSavedView ? ', showing one now' : ''),
     'Camera error': cam.lastError || 'none',
     'Alignment': align ? align.status + ' ' + Math.round(align.score * 100) + '% (' + align.dxPx.toFixed(1) + ', ' + align.dyPx.toFixed(1) + ' px)' : 'no reading yet',
     'Brightness': (twin.ambientLuma || 0).toFixed(2) + ' (' + twin.detectedSlot + ')',
