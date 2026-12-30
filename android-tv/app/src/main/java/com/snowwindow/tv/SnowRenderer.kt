@@ -454,6 +454,9 @@ class SnowRenderer(
         bindTex(6, bgTex[bgIdx], maskProg, "u_scene")
         bindTex(7, liveCoarseTex, maskProg, "u_liveCoarse")
         bindTex(8, bgCoarseTex, maskProg, "u_sceneCoarse")
+        val night = hasNightTwin && smoothNightBlend > 0.5f
+        bindTex(9, if (night) snowTwinNightTex else snowTwinTex, maskProg, "u_snowy")
+        GLES30.glUniform2f(loc(maskProg, "u_twinOffset"), twinOffX, twinOffY)
         GLES30.glUniform1f(loc(maskProg, "u_detailAmount"), if (sceneDetail) 0.75f else 0f)
         drawTo(maskFbo, bgW, bgH)
     }
@@ -1226,6 +1229,16 @@ uniform sampler2D u_scene;
 uniform float u_detailAmount;
 uniform sampler2D u_liveCoarse;
 uniform sampler2D u_sceneCoarse;
+uniform sampler2D u_snowy;
+uniform vec2 u_twinOffset;
+// How far the snowy image is from plain snow here (snow is white, or blue in shade), averaged over a few pixels
+float snowyColour() {
+    vec3 c = vec3(0.0);
+    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++)
+        c += textureLod(u_snowy, clamp(v_uv + u_twinOffset + vec2(float(x), float(y)) * vec2(0.002, 0.0035), 0.001, 0.999), 0.0).rgb;
+    c /= 9.0;
+    return (max(c.r, c.g) - c.b) / max(max(c.r, max(c.g, c.b)), 0.05);
+}
 float saturation(vec3 c) {
     float hi = max(c.r, max(c.g, c.b));
     return (hi - min(c.r, min(c.g, c.b))) / max(hi, 0.05);
@@ -1245,6 +1258,8 @@ void main() {
 
     // Colourful detail (leaves, tiles) may show; dark overhead wires would only blur against their snowy copies
     float detail = texture(u_detail, v_uv).r * u_detailAmount * smoothstep(0.06, 0.22, saturation(texture(u_scene, v_uv).rgb));
+    // Never on solid snow: a lawn's edge is colourful and finely textured too, but it should stay covered
+    detail *= smoothstep(0.05, 0.18, snowyColour());
     outColor = vec4(max(moving, detail), 0.0, 0.0, 1.0);
 }
 """
