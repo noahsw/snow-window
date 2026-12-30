@@ -37,6 +37,15 @@ void main() {
 }
 `;
 
+// Same-size copy of the live frame, so motion compares two equally sharp images
+const BLIT_FRAG_SRC = `#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 outColor;
+uniform sampler2D u_video;
+void main() { outColor = texture(u_video, v_uv); }
+`;
+
 // Program 2: Ground snow composite (Day/Night Twin or Multi-Scale Shader) + depth-guided live sky + solid car cutout + haze + frost
 const COMPOSITE_FRAG_SRC = `#version 300 es
 precision highp float;
@@ -45,6 +54,7 @@ out vec4 outColor;
 
 uniform sampler2D u_video;
 uniform sampler2D u_bg;
+uniform sampler2D u_videoLow; // live frame at the background model's resolution
 uniform sampler2D u_snowTwin;
 uniform sampler2D u_snowTwinNight;
 uniform sampler2D u_baseSnap;
@@ -131,7 +141,7 @@ vec3 sampleBlur5(sampler2D tex, vec2 uv, vec2 spread) {
 }
 
 // 9-tap coherent trimmed-mean + headlight/taillight spike cutout: keeps passing cars solid while rejecting swaying branches & sky clouds
-float sampleMotionMask(vec2 uv, vec3 liveColor) {
+float sampleMotionMask(vec2 uv) {
   if (u_motionCutout <= 0.01) return 0.0;
   vec2 s = u_texelSize * 2.2;
   float sumD = 0.0;
@@ -140,7 +150,7 @@ float sampleMotionMask(vec2 uv, vec3 liveColor) {
   for (int oy = -1; oy <= 1; oy++) {
     for (int ox = -1; ox <= 1; ox++) {
       vec2 suv = clamp(uv + vec2(float(ox) * s.x, float(oy) * s.y), 0.0, 1.0);
-      float d = length(texture(u_video, suv).rgb - texture(u_bg, suv).rgb);
+      float d = length(texture(u_videoLow, suv).rgb - texture(u_bg, suv).rgb);
       sumD += d;
       maxD = max(maxD, d);
       hits += step(0.075, d);
@@ -152,6 +162,7 @@ float sampleMotionMask(vec2 uv, vec3 liveColor) {
   float hi = mix(0.30, 0.145, u_motionCutout);
   float enable = smoothstep(0.0, 0.15, u_motionCutout);
   float motion = smoothstep(lo, hi, trimmed) * coherence * enable;
+  vec3 liveColor = texture(u_videoLow, uv).rgb;
   vec3 bgCenter = texture(u_bg, uv).rgb;
   float centerDiff = length(liveColor - bgCenter);
   float lumaJump = max(0.0, luma(liveColor) - luma(bgCenter));
@@ -192,7 +203,7 @@ void main() {
     skyMask = (1.0 - smoothstep(0.02, 0.095, maxDepth)) * smoothstep(0.22, 0.42, safeUv.y);
   }
 
-  float motionMask = sampleMotionMask(safeUv, liveColor) * (1.0 - skyMask * 0.92);
+  float motionMask = sampleMotionMask(safeUv) * (1.0 - skyMask * 0.92);
 
   vec2 wideSpread = vec2(0.045, 0.045);
   vec3 liveAvg = sampleBlur5(u_video, safeUv, wideSpread);
@@ -518,12 +529,14 @@ export class SnowWindowEngine {
     const gl = this.gl;
     this.vao = gl.createVertexArray();
     this.bgProg = createProgram(gl, VERT_SRC, BG_FRAG_SRC);
+    this.blitProg = createProgram(gl, VERT_SRC, BLIT_FRAG_SRC);
     this.compProg = createProgram(gl, VERT_SRC, COMPOSITE_FRAG_SRC);
     this.snowProg = createProgram(gl, VERT_SRC, SNOWFALL_FRAG_SRC);
 
     this.bgUniforms = this._getUniforms(this.bgProg, ['u_prevBg', 'u_video', 'u_alpha']);
+    this.blitUniforms = this._getUniforms(this.blitProg, ['u_video']);
     this.compUniforms = this._getUniforms(this.compProg, [
-      'u_video', 'u_bg', 'u_snowTwin', 'u_snowTwinNight', 'u_baseSnap', 'u_baseSnapNight', 'u_paintMask', 'u_depthMap',
+      'u_video', 'u_bg', 'u_videoLow', 'u_snowTwin', 'u_snowTwinNight', 'u_baseSnap', 'u_baseSnapNight', 'u_paintMask', 'u_depthMap',
       'u_hasTwin', 'u_hasNightTwin', 'u_hasBaseNight', 'u_hasMask', 'u_hasDepth', 'u_depthOcclusion',
       'u_resolution', 'u_uvScale', 'u_uvOffset', 'u_texelSize', 'u_twinOffset',
       'u_time', 'u_groundSnow', 'u_nightBlend', 'u_haze', 'u_frost', 'u_horizon',
@@ -553,6 +566,10 @@ export class SnowWindowEngine {
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
       return fbo;
     });
+    this.lowTex = createTexture(gl, this.bgWidth, this.bgHeight);
+    this.lowFbo = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.lowFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.lowTex, 0);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     this.bgIdx = 0;
     this.bgInitialized = false;
@@ -1131,6 +1148,16 @@ export class SnowWindowEngine {
     const hasVideo = this._updateVideoTexture(this.time);
     gl.bindVertexArray(this.vao);
 
+    // --- Pass 0: Live frame at background resolution ---
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.lowFbo);
+    gl.viewport(0, 0, this.bgWidth, this.bgHeight);
+    gl.disable(gl.BLEND);
+    gl.useProgram(this.blitProg);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.videoTex);
+    gl.uniform1i(this.blitUniforms.u_video, 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
     // --- Pass 1: Temporal background FBO (4 Hz cadence so GL_RGBA8 never stalls) ---
     if (hasVideo && (!this.bgInitialized || nowMs - this._lastBgUpdateMs >= 250)) {
       const nextIdx = 1 - this.bgIdx;
@@ -1144,7 +1171,7 @@ export class SnowWindowEngine {
       gl.uniform1i(this.bgUniforms.u_prevBg, 0);
 
       gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_2D, this.videoTex);
+      gl.bindTexture(gl.TEXTURE_2D, this.lowTex);
       gl.uniform1i(this.bgUniforms.u_video, 1);
 
       gl.uniform1f(this.bgUniforms.u_alpha, this.bgInitialized ? 0.08 : 1.0);
@@ -1192,6 +1219,10 @@ export class SnowWindowEngine {
     gl.activeTexture(gl.TEXTURE7);
     gl.bindTexture(gl.TEXTURE_2D, this.baseSnapNightTex);
     gl.uniform1i(this.compUniforms.u_baseSnapNight, 7);
+
+    gl.activeTexture(gl.TEXTURE8);
+    gl.bindTexture(gl.TEXTURE_2D, this.lowTex);
+    gl.uniform1i(this.compUniforms.u_videoLow, 8);
 
     gl.uniform1i(this.compUniforms.u_hasTwin, this.hasTwin ? 1 : 0);
     gl.uniform1i(this.compUniforms.u_hasNightTwin, this.hasNightTwin ? 1 : 0);

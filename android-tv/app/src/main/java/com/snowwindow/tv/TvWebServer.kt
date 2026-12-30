@@ -67,6 +67,7 @@ class TvWebServer(
             .put("rendererHasNightTwin", renderStatus.optBoolean("rendererHasNightTwin", false))
             .put("rendererHasDepth", renderStatus.optBoolean("rendererHasDepth", false))
             .put("nightBlend", renderStatus.optDouble("nightBlend", 0.0))
+            .put("fps", renderStatus.optDouble("fps", 0.0))
             .put("activeEngine", activeEngine)
             .put("autoCaptureTwins", st.autoCaptureTwins)
             .put("autoCaptureCount", st.autoCaptureCount)
