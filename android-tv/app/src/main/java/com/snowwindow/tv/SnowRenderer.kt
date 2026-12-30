@@ -73,7 +73,7 @@ class SnowRenderer(
     private val noiseH = 540
     private val alignW = 64
     private val alignH = 36
-    private val particleCount = 3200
+    private val particleCount = 10240 // most are distant and tiny
 
     private var vao = 0
     private var src2dProg = 0
@@ -126,8 +126,14 @@ class SnowRenderer(
     private var detailFbo = 0
     private var lastDetailNs = 0L
     private var detailSamples = 0
-    private var lastSceneDetail = false
+    private var sceneTex = 0
+    private var sceneFbo = 0
+    private var sceneReady = false
+    private var scenePending = false
+    private var lastSceneNs = 0L
+    private var lastSceneState: SnowState? = null
     private var bgIdx = 0
+    private var bgUpdates = 0
     private var lowTex = 0
     private var lowFbo = 0
     private var scratchTex = 0
@@ -249,6 +255,10 @@ class SnowRenderer(
         vao = vaos[0]
 
         uniformLocations.clear()
+        // Names from a lost GL context must not be deleted in the new one
+        sceneTex = 0
+        sceneFbo = 0
+        sceneReady = false
         src2dProg = createProgram(FULLSCREEN_VERT, SRC_2D_FRAG)
         srcOesProg = createProgram(FULLSCREEN_VERT, SRC_OES_FRAG)
         bgProg = createProgram(FULLSCREEN_VERT, BG_FRAG)
@@ -362,6 +372,19 @@ class SnowRenderer(
         surfaceWidth = width.coerceAtLeast(1)
         surfaceHeight = height.coerceAtLeast(1)
         noiseDirty = true
+        releaseSceneTarget()
+        sceneTex = createRgbaTex(surfaceWidth, surfaceHeight)
+        sceneFbo = createFbo(sceneTex)
+    }
+
+    private fun releaseSceneTarget() {
+        if (sceneTex != 0) {
+            GLES30.glDeleteFramebuffers(1, intArrayOf(sceneFbo), 0)
+            GLES30.glDeleteTextures(1, intArrayOf(sceneTex), 0)
+        }
+        sceneTex = 0
+        sceneFbo = 0
+        sceneReady = false
     }
 
     private fun drawTo(fbo: Int, w: Int, h: Int) {
@@ -420,7 +443,7 @@ class SnowRenderer(
      * Leaves in the wind would be filled too, stripping the snow off whole plants. They are finely textured
      * and stir most of the time, while a road is plain and still between cars, so such places are left alone.
      */
-    private fun fillMotionGaps(sceneDetail: Boolean, learnHabit: Boolean) {
+    private fun fillMotionGaps(learnHabit: Boolean) {
         GLES30.glUseProgram(morphProg)
         var src = motionTex
         for (pass in 0..3) {
@@ -454,7 +477,10 @@ class SnowRenderer(
         bindTex(6, bgTex[bgIdx], maskProg, "u_scene")
         bindTex(7, liveCoarseTex, maskProg, "u_liveCoarse")
         bindTex(8, bgCoarseTex, maskProg, "u_sceneCoarse")
-        GLES30.glUniform1f(loc(maskProg, "u_detailAmount"), if (sceneDetail) 0.75f else 0f)
+        val night = hasNightTwin && smoothNightBlend > 0.5f
+        bindTex(9, if (night) snowTwinNightTex else snowTwinTex, maskProg, "u_snowy")
+        bindTex(10, lowTex, maskProg, "u_live")
+        GLES30.glUniform2f(loc(maskProg, "u_twinOffset"), twinOffX, twinOffY)
         drawTo(maskFbo, bgW, bgH)
     }
 
@@ -545,7 +571,9 @@ class SnowRenderer(
         }
 
         var sourceDirty = sourceNeedsRedraw.getAndSet(false)
-        if (frameAvailable.getAndSet(false)) {
+        // A new camera frame is prepared in one frame and drawn into the scene in the next, so neither takes long
+        // enough to hold up the falling snow
+        if (!scenePending && frameAvailable.getAndSet(false)) {
             try {
                 surfaceTexture?.updateTexImage()
                 surfaceTexture?.getTransformMatrix(stMatrix)
@@ -611,6 +639,10 @@ class SnowRenderer(
             bindTex(0, bgTex[bgIdx], bgProg, "u_prevBg")
             bindTex(1, lowTex, bgProg, "u_video")
             GLES30.glUniform1f(loc(bgProg, "u_alpha"), alpha)
+            // Large differences move by less than one 8-bit step per update and would never settle, so once a second
+            // every difference shrinks by at least one step
+            bgUpdates++
+            GLES30.glUniform1f(loc(bgProg, "u_settle"), if (bgUpdates % 4 == 0) 1f else 0f)
             GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
             bgIdx = nextBg
             // The same slow average at full camera detail
@@ -631,11 +663,11 @@ class SnowRenderer(
             bgChanged = true
         }
 
+        var maskChanged = false
         // Motion mask: live and background are compared at the SAME resolution. Comparing the sharper
         // full-size frame made every hard edge look like movement and punched holes in the snow.
-        if (sourceDirty || bgChanged || st.motionCutout != lastMotionCutout || st.sceneDetail != lastSceneDetail) {
+        if (sourceDirty || bgChanged || st.motionCutout != lastMotionCutout) {
             lastMotionCutout = st.motionCutout
-            lastSceneDetail = st.sceneDetail
             GLES30.glUseProgram(motionProg)
             bindTex(0, lowTex, motionProg, "u_live")
             bindTex(1, bgTex[bgIdx], motionProg, "u_bg")
@@ -643,7 +675,8 @@ class SnowRenderer(
             GLES30.glUniform2f(loc(motionProg, "u_offset"), 0f, 0f)
             GLES30.glUniform1f(loc(motionProg, "u_motionCutout"), st.motionCutout)
             drawTo(motionFbo, bgW, bgH)
-            fillMotionGaps(st.sceneDetail, bgChanged)
+            fillMotionGaps(bgChanged)
+            maskChanged = true
         }
 
         // Periodic ambient luminance & Sobel NCC camera alignment check (~every 4 seconds)
@@ -669,9 +702,55 @@ class SnowRenderer(
         val mediaH = if (st.source == "tapo") (onVideoSizeRef?.videoHeight ?: 720).toFloat() else 756f
         val uvMap = computeCoverUv(mediaW, mediaH)
 
-        // Pass 3: Ground snow composite
-        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
-        GLES30.glViewport(0, 0, surfaceWidth, surfaceHeight)
+        // Pass 3: The snowy scene changes only with the camera, the settings or slow fades, so it is kept in a
+        // texture and redrawn when needed. Only the falling snow is drawn every frame.
+        val sceneDue = scenePending || !sceneReady || st != lastSceneState || nowNs - lastSceneNs >= 100_000_000L
+        if (sceneDue) {
+            renderScene(st, uvMap)
+            sceneReady = true
+            lastSceneNs = nowNs
+            lastSceneState = st
+        }
+        scenePending = maskChanged && !sceneDue
+        GLES30.glUseProgram(blitProg)
+        bindTex(0, sceneTex, blitProg, "u_tex")
+        drawTo(0, surfaceWidth, surfaceHeight)
+
+        // Pass 4: Tumbling, wind-swirled, 3D-occluded & locally light-cone-lit instanced snowflakes
+        if (st.snowfall > 0.005f) {
+            GLES30.glEnable(GLES30.GL_BLEND)
+            GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+            GLES30.glUseProgram(partProg)
+            bindTex(0, sourceTex, partProg, "u_video")
+            bindTex(1, snowTwinTex, partProg, "u_snowTwin")
+            bindTex(2, snowTwinNightTex, partProg, "u_snowTwinNight")
+            bindTex(3, depthMapTex, partProg, "u_depthMap")
+            GLES30.glUniform1i(loc(partProg, "u_hasTwin"), if (hasTwin) 1 else 0)
+            GLES30.glUniform1i(loc(partProg, "u_hasNightTwin"), if (hasNightTwin) 1 else 0)
+            GLES30.glUniform1i(loc(partProg, "u_hasDepth"), if (hasDepthMap) 1 else 0)
+            GLES30.glUniform1i(loc(partProg, "u_depthOcclusion"), if (st.depthOcclusion) 1 else 0)
+            GLES30.glUniform2f(loc(partProg, "u_uvScale"), uvMap[0], uvMap[1])
+            GLES30.glUniform2f(loc(partProg, "u_uvOffset"), uvMap[2], uvMap[3])
+            GLES30.glUniform2f(loc(partProg, "u_twinOffset"), twinOffX, twinOffY)
+            val activeCount = (particleCount * (0.14f + st.snowfall * 0.86f)).toInt()
+            GLES30.glUniform1f(loc(partProg, "u_aspect"), surfaceWidth.toFloat() / surfaceHeight.toFloat())
+            GLES30.glUniform1f(loc(partProg, "u_time"), t)
+            GLES30.glUniform1f(loc(partProg, "u_snowfall"), st.snowfall)
+            GLES30.glUniform1f(loc(partProg, "u_fallOffset"), fallOffset)
+            GLES30.glUniform1f(loc(partProg, "u_windOffset"), windOffset)
+            GLES30.glUniform1f(loc(partProg, "u_wind"), effWind)
+            GLES30.glUniform1f(loc(partProg, "u_flakeSize"), st.flakeSize)
+            GLES30.glUniform1f(loc(partProg, "u_nightBlend"), smoothNightBlend)
+            GLES30.glUniform1i(loc(partProg, "u_splitCompare"), if (st.splitCompare) 1 else 0)
+            GLES30.glUniform1f(loc(partProg, "u_splitPos"), st.splitPos)
+            GLES30.glDrawArraysInstanced(GLES30.GL_TRIANGLE_STRIP, 0, 4, activeCount)
+            GLES30.glDisable(GLES30.GL_BLEND)
+        }
+
+        onAmbientUpdate?.invoke(st.wind, abs(gustVelocity))
+    }
+
+    private fun renderScene(st: SnowState, uvMap: FloatArray) {
         GLES30.glUseProgram(compProg)
         bindTex(0, sourceTex, compProg, "u_video")
         bindTex(1, maskTex, compProg, "u_motion")
@@ -702,43 +781,7 @@ class SnowRenderer(
         GLES30.glUniform1f(loc(compProg, "u_lightingAdapt"), st.lightingAdapt)
         GLES30.glUniform1i(loc(compProg, "u_splitCompare"), if (st.splitCompare) 1 else 0)
         GLES30.glUniform1f(loc(compProg, "u_splitPos"), st.splitPos)
-        GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
-
-        // Pass 4: 3,200 tumbling, wind-swirled, 3D-occluded & locally light-cone-lit instanced snowflakes
-        if (st.snowfall > 0.005f) {
-            GLES30.glEnable(GLES30.GL_BLEND)
-            GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
-            GLES30.glUseProgram(partProg)
-            bindTex(0, sourceTex, partProg, "u_video")
-            bindTex(1, snowTwinTex, partProg, "u_snowTwin")
-            bindTex(2, snowTwinNightTex, partProg, "u_snowTwinNight")
-            bindTex(3, depthMapTex, partProg, "u_depthMap")
-            GLES30.glUniform1i(loc(partProg, "u_hasTwin"), if (hasTwin) 1 else 0)
-            GLES30.glUniform1i(loc(partProg, "u_hasNightTwin"), if (hasNightTwin) 1 else 0)
-            GLES30.glUniform1i(loc(partProg, "u_hasDepth"), if (hasDepthMap) 1 else 0)
-            GLES30.glUniform1i(loc(partProg, "u_depthOcclusion"), if (st.depthOcclusion) 1 else 0)
-            GLES30.glUniform2f(loc(partProg, "u_uvScale"), uvMap[0], uvMap[1])
-            GLES30.glUniform2f(loc(partProg, "u_uvOffset"), uvMap[2], uvMap[3])
-            GLES30.glUniform2f(loc(partProg, "u_twinOffset"), twinOffX, twinOffY)
-            // Most natural flakes are distant and tiny, so more of them are needed
-            val flakes = if (st.naturalDrift) particleCount * 3.2f else particleCount.toFloat()
-            val activeCount = (flakes * (0.14f + st.snowfall * 0.86f)).toInt()
-            GLES30.glUniform1f(loc(partProg, "u_aspect"), surfaceWidth.toFloat() / surfaceHeight.toFloat())
-            GLES30.glUniform1f(loc(partProg, "u_time"), t)
-            GLES30.glUniform1f(loc(partProg, "u_snowfall"), st.snowfall)
-            GLES30.glUniform1f(loc(partProg, "u_fallOffset"), fallOffset)
-            GLES30.glUniform1f(loc(partProg, "u_windOffset"), windOffset)
-            GLES30.glUniform1f(loc(partProg, "u_wind"), effWind)
-            GLES30.glUniform1f(loc(partProg, "u_flakeSize"), st.flakeSize)
-            GLES30.glUniform1i(loc(partProg, "u_naturalDrift"), if (st.naturalDrift) 1 else 0)
-            GLES30.glUniform1f(loc(partProg, "u_nightBlend"), smoothNightBlend)
-            GLES30.glUniform1i(loc(partProg, "u_splitCompare"), if (st.splitCompare) 1 else 0)
-            GLES30.glUniform1f(loc(partProg, "u_splitPos"), st.splitPos)
-            GLES30.glDrawArraysInstanced(GLES30.GL_TRIANGLE_STRIP, 0, 4, activeCount)
-            GLES30.glDisable(GLES30.GL_BLEND)
-        }
-
-        onAmbientUpdate?.invoke(st.wind, abs(gustVelocity))
+        drawTo(sceneFbo, surfaceWidth, surfaceHeight)
     }
 
     private fun runAmbientAndAlignmentPass(st: SnowState) {
@@ -1091,6 +1134,7 @@ out vec4 outColor;
 uniform sampler2D u_prevBg;
 uniform sampler2D u_video;
 uniform float u_alpha;
+uniform float u_settle;
 void main() {
     vec3 prev = texture(u_prevBg, v_uv).rgb;
     vec3 curr = texture(u_video, v_uv).rgb;
@@ -1099,7 +1143,7 @@ void main() {
     float a = (u_alpha >= 0.99) ? 1.0 : mix(u_alpha, u_alpha * 0.18, moving);
     vec3 delta = curr - prev;
     vec3 stepVec = delta * a;
-    float minStep = (u_alpha >= 0.99) ? 0.0 : mix(1.0 / 255.0, 0.0, moving);
+    float minStep = (u_alpha >= 0.99) ? 0.0 : mix(1.0 / 255.0, u_settle / 255.0, moving);
     vec3 nudged = sign(delta) * max(abs(stepVec), min(abs(delta), vec3(minStep)));
     outColor = vec4(clamp(prev + nudged, 0.0, 1.0), 1.0);
 }
@@ -1223,9 +1267,22 @@ uniform sampler2D u_density;
 uniform sampler2D u_habit;
 uniform sampler2D u_leafy;
 uniform sampler2D u_scene;
-uniform float u_detailAmount;
 uniform sampler2D u_liveCoarse;
 uniform sampler2D u_sceneCoarse;
+uniform sampler2D u_snowy;
+uniform sampler2D u_live;
+uniform vec2 u_twinOffset;
+// The snowy image here, averaged over a few pixels
+vec3 snowyArea() {
+    vec3 c = vec3(0.0);
+    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++)
+        c += textureLod(u_snowy, clamp(v_uv + u_twinOffset + vec2(float(x), float(y)) * vec2(0.002, 0.0035), 0.001, 0.999), 0.0).rgb;
+    return c / 9.0;
+}
+// How far a colour is from plain snow, which is white, or blue in shade
+float snowyColour(vec3 c) { return (max(c.r, c.g) - c.b) / max(max(c.r, max(c.g, c.b)), 0.05); }
+// Grass stays greener than it is red or blue in sun and in shade; walls, roads, skin and most vehicles do not
+float green(vec3 c) { return min(c.g - c.b, c.g - 0.9 * c.r) / max(c.g, 0.05); }
 float saturation(vec3 c) {
     float hi = max(c.r, max(c.g, c.b));
     return (hi - min(c.r, min(c.g, c.b))) / max(hi, 0.05);
@@ -1241,11 +1298,28 @@ void main() {
     vec3 sceneCoarse = texture(u_sceneCoarse, v_uv).rgb;
     float plant = max(stirring, max(smoothstep(0.05, 0.12, leafy), smoothstep(0.10, 0.25, saturation(sceneCoarse))));
     float change = length(texture(u_liveCoarse, v_uv).rgb - sceneCoarse);
-    moving *= mix(1.0, smoothstep(0.06, 0.14, change), plant);
+    // Elsewhere a much smaller change will do, but not none: a slight wobble of the camera moves sharp edges, such as
+    // a lawn against a wall, without changing the colour of the area.
+    moving *= smoothstep(mix(0.025, 0.06, plant), mix(0.055, 0.14, plant), change);
 
     // Colourful detail (leaves, tiles) may show; dark overhead wires would only blur against their snowy copies
-    float detail = texture(u_detail, v_uv).r * u_detailAmount * smoothstep(0.06, 0.22, saturation(texture(u_scene, v_uv).rgb));
-    outColor = vec4(max(moving, detail), 0.0, 0.0, 1.0);
+    float detail = texture(u_detail, v_uv).r * 0.75 * smoothstep(0.06, 0.22, saturation(texture(u_scene, v_uv).rgb));
+    // Never on solid snow: a lawn's edge is colourful and finely textured too, but it should stay covered
+    vec3 snowy = snowyArea();
+    float colour = snowyColour(snowy);
+    detail *= smoothstep(0.05, 0.18, colour);
+
+    // Grass that the snowy image shows as plain snow stays covered whatever the reason it seems to have changed: a
+    // creeping shadow or a nudge of the camera. The area must normally be green, so that a green car on a road still
+    // shows.
+    float usual = green(texture(u_scene, v_uv).rgb);
+    for (int i = 0; i < 8; i++) {
+        float a = float(i) * 0.7854;
+        usual = max(usual, green(texture(u_scene, v_uv + vec2(cos(a), sin(a) * 1.78) * 0.008).rgb));
+    }
+    float lawn = smoothstep(0.05, 0.12, green(texture(u_live, v_uv).rgb)) * smoothstep(0.05, 0.12, usual)
+        * (1.0 - smoothstep(0.02, 0.10, colour)) * smoothstep(0.35, 0.50, dot(snowy, vec3(0.299, 0.587, 0.114)));
+    outColor = vec4(max(moving, detail) * (1.0 - lawn), lawn, 0.0, 1.0);
 }
 """
 
@@ -1360,7 +1434,8 @@ void main() {
     if (u_hasDepth == 1 && u_depthOcclusion == 1) {
         skyMask = (1.0 - smoothstep(0.02, 0.095, texture(u_sky, twinUv).r)) * smoothstep(0.22, 0.42, uv.y);
     }
-    float motion = texture(u_motion, uv).r * (1.0 - skyMask * 0.92);
+    vec2 mask = texture(u_motion, uv).rg;
+    float motion = mask.r * (1.0 - skyMask * 0.92);
 
     vec3 liveAvg = texture(u_liveAvg, uv).rgb;
     float drift = texture(u_noise, uv).r;
@@ -1413,6 +1488,7 @@ void main() {
             accum = smoothstep(thr - 0.19, thr + 0.19, u_groundSnow * 1.24 - 0.08);
             accum = mix(accum, smoothstep(0.0, 0.15, u_groundSnow), smoothstep(0.68, 0.85, u_groundSnow));
         }
+        accum = max(accum, mask.g * smoothstep(0.55, 0.75, u_groundSnow));
         accum *= (1.0 - motion);
         float skyNightKeep = skyMask * smoothstep(0.35, 0.75, u_nightBlend) * smoothstep(0.30, 0.12, luma(liveAvg)) * smoothstep(0.04, 0.18, luma(adapted) - luma(live));
         accum *= (1.0 - skyNightKeep * 0.94);
@@ -1465,7 +1541,6 @@ uniform float u_fallOffset;
 uniform float u_windOffset;
 uniform float u_wind;
 uniform float u_flakeSize;
-uniform int u_naturalDrift;
 uniform float u_nightBlend;
 uniform sampler2D u_video;
 uniform sampler2D u_snowTwin;
@@ -1485,7 +1560,6 @@ flat out float v_alpha;
 flat out float v_soft;
 flat out float v_seed;
 flat out float v_tumble;
-flat out float v_bokeh;
 flat out vec3 v_color;
 
 vec3 tap(sampler2D t, vec2 uv) { return textureLod(t, clamp(uv, 0.001, 0.999), 0.0).rgb; }
@@ -1499,65 +1573,43 @@ void main() {
     float r4 = hash(id * 5.19 + 8.1);
     float r5 = hash(id * 7.41 + 2.9);
 
-    bool isBokeh = r4 > 0.972 && u_naturalDrift == 0;
-    float depth = isBokeh ? (0.90 + r5 * 0.10) : mix(0.08, 0.88, pow(r4 / 0.972, 1.38));
     // Apparent scale (1 = a couple of metres from the window). A view widens with distance, so most flakes are
     // far away: small and slow. Only a few pass close by, and none sit on the lens.
     float near = 0.12 / sqrt(1.0 - r4 * (1.0 - 0.0144));
-    if (u_naturalDrift == 1) depth = mix(0.08, 0.88, pow(clamp((near - 0.12) / 0.88, 0.0, 1.0), 0.45));
-    float speedMult = mix(0.26, 1.95, depth);
-    float windMult = mix(0.18, 1.85, depth);
+    float depth = mix(0.08, 0.88, pow(clamp((near - 0.12) / 0.88, 0.0, 1.0), 0.45));
 
-    float baseY = fract(r2 - u_fallOffset * speedMult);
-    float baseX = fract(r1 + u_windOffset * windMult);
-
-    // Coherent swirling wind eddies so nearby flakes travel together in natural gusts
-    float swirlX = (sin(baseY * 4.5 + u_time * 0.52 + baseX * 2.4) * 0.024
-                  + cos(baseY * 9.0 - u_time * 0.34 + r3 * 6.28318) * 0.011) * (0.28 + depth * 0.85);
-    float swirlY = sin(baseX * 6.0 + u_time * 0.44 + r2 * 6.28318) * 0.009 * (0.25 + depth);
-    float flutter = sin(u_time * (0.8 + r3 * 1.4) + r2 * 6.28318) * 0.018 * (0.35 + depth);
-
-    float x = fract(baseX + swirlX + flutter);
-    float y = fract(baseY + swirlY);
-
-    float slant = 0.0;
-    if (u_naturalDrift == 1) {
-        // At a smooth frame rate the shared waves above read as a pattern. Give each flake its own fall speed,
-        // a new column on every fall and an uneven wander, and keep only a faint shared eddy.
-        speedMult = 1.45 * near * (0.82 + 0.36 * r3);
-        windMult = 1.35 * near * (0.55 + 0.90 * r5);
-        float fall = r2 - u_fallOffset * speedMult;
-        float cycle = mod(floor(fall), 512.0);
-        float w1 = 0.45 + r3 * 0.65;
-        float w2 = 1.10 + r5 * 1.25;
-        float p1 = r2 * 6.28318;
-        float p2 = r1 * 6.28318;
-        float amp = 0.038 * near;
-        float wander = amp * (sin(u_time * w1 + p1) + 0.42 * sin(u_time * w2 + p2));
-        float wanderVel = amp * (w1 * cos(u_time * w1 + p1) + 0.42 * w2 * cos(u_time * w2 + p2));
-        float eddy = 0.010 * near * sin(r1 * 31.0 + u_time * 0.21);
-        // Wrap just outside the picture so flakes never pop at an edge
-        x = mix(-0.03, 1.03, fract(r1 + cycle * 0.618034 + u_windOffset * windMult)) + wander + eddy;
-        y = mix(-0.03, 1.03, fract(fall));
-        slant = wanderVel;
-    }
+    // Shared waves read as a pattern at a smooth frame rate, so each flake has its own fall speed, a new column on
+    // every fall and an uneven wander, with only a faint shared eddy
+    float speedMult = 1.45 * near * (0.82 + 0.36 * r3);
+    float windMult = 1.35 * near * (0.55 + 0.90 * r5);
+    float fall = r2 - u_fallOffset * speedMult;
+    float cycle = mod(floor(fall), 512.0);
+    float w1 = 0.45 + r3 * 0.65;
+    float w2 = 1.10 + r5 * 1.25;
+    float p1 = r2 * 6.28318;
+    float p2 = r1 * 6.28318;
+    float amp = 0.038 * near;
+    float wander = amp * (sin(u_time * w1 + p1) + 0.42 * sin(u_time * w2 + p2));
+    float wanderVel = amp * (w1 * cos(u_time * w1 + p1) + 0.42 * w2 * cos(u_time * w2 + p2));
+    float eddy = 0.010 * near * sin(r1 * 31.0 + u_time * 0.21);
+    // Wrap just outside the picture so flakes never pop at an edge
+    float x = mix(-0.03, 1.03, fract(r1 + cycle * 0.618034 + u_windOffset * windMult)) + wander + eddy;
+    float y = mix(-0.03, 1.03, fract(fall));
 
     vec2 corner = vec2((gl_VertexID & 1) == 0 ? -1.0 : 1.0, (gl_VertexID & 2) == 0 ? -1.0 : 1.0);
     v_seed = r5;
     v_tumble = u_time * (0.8 + r3 * 1.8) + r1 * 6.28318;
     // Tumbling squash is constant per flake
     v_local = vec2(corner.x / mix(0.68, 1.0, abs(cos(v_tumble * 0.92))), corner.y);
-    v_bokeh = isBokeh ? 1.0 : 0.0;
 
-    float baseRadius = isBokeh ? mix(0.018, 0.036, r5) : mix(0.0018, 0.0125, depth * depth);
-    if (u_naturalDrift == 1) baseRadius = max(0.0018, 0.0125 * near);
+    float baseRadius = max(0.0018, 0.0125 * near);
     baseRadius *= (0.68 + u_flakeSize * 0.72) * (0.76 + r5 * 0.52);
 
     float vx = (u_wind * 0.42 * windMult + cos(u_time * (0.8 + r3 * 1.4) + r2 * 6.28318) * 0.08) * (0.6 + 0.6 * depth);
     float vy = -(0.28 + u_snowfall * 0.25 + abs(u_wind) * 0.12) * speedMult;
-    float stretch = isBokeh ? 1.0 : (1.0 + clamp(length(vec2(vx, vy)) * (1.25 + u_nightBlend * 0.75), 0.0, 2.5));
+    float stretch = 1.0 + clamp(length(vec2(vx, vy)) * (1.25 + u_nightBlend * 0.75), 0.0, 2.5);
     // Streaks point the way the flake really travels
-    if (u_naturalDrift == 1) vx = (u_wind * 0.42 * windMult + slant) * u_aspect;
+    vx = (u_wind * 0.42 * windMult + wanderVel) * u_aspect;
     float ang = atan(vx, max(0.05, -vy));
 
     vec2 scaled = vec2(corner.x * baseRadius, corner.y * baseRadius * stretch);
@@ -1567,8 +1619,8 @@ void main() {
     gl_Position = vec4(vec2(x, y) * 2.0 - 1.0 + rot, 0.0, 1.0);
 
     float fadeIn = smoothstep(0.0, 0.16, u_snowfall);
-    v_alpha = (isBokeh ? (0.10 + 0.14 * r3) : mix(u_naturalDrift == 1 ? 0.42 : 0.24, 0.88, depth)) * fadeIn;
-    v_soft = isBokeh ? 0.02 : mix(0.36, 0.20, depth);
+    v_alpha = mix(0.42, 0.88, depth) * fadeIn;
+    v_soft = mix(0.36, 0.20, depth);
 
     // Occlusion and lighting are constant across a flake, so they are sampled once per flake, not per pixel
     vec2 mUv = clamp(vec2(x, y) * u_uvScale + u_uvOffset, 0.001, 0.999);
@@ -1624,16 +1676,13 @@ flat in float v_alpha;
 flat in float v_soft;
 flat in float v_seed;
 flat in float v_tumble;
-flat in float v_bokeh;
 flat in vec3 v_color;
 out vec4 outColor;
 void main() {
     // Tumbling organic 3/5-lobe snow clump silhouette
     float d = length(v_local);
-    if (v_bokeh < 0.5) {
-        float fa = atan(v_local.y, v_local.x) + v_tumble * 0.38;
-        d /= max(0.55, 1.0 + 0.19 * sin(fa * 3.0 + v_seed * 6.28318) + 0.10 * cos(fa * 5.0 - v_seed * 11.3));
-    }
+    float fa = atan(v_local.y, v_local.x) + v_tumble * 0.38;
+    d /= max(0.55, 1.0 + 0.19 * sin(fa * 3.0 + v_seed * 6.28318) + 0.10 * cos(fa * 5.0 - v_seed * 11.3));
     float a = smoothstep(1.0, v_soft, d) * v_alpha;
     if (a < 0.008) discard;
     outColor = vec4(v_color, a);
