@@ -133,6 +133,7 @@ class SnowRenderer(
     private var lastSceneNs = 0L
     private var lastSceneState: SnowState? = null
     private var bgIdx = 0
+    private var bgUpdates = 0
     private var lowTex = 0
     private var lowFbo = 0
     private var scratchTex = 0
@@ -637,6 +638,10 @@ class SnowRenderer(
             bindTex(0, bgTex[bgIdx], bgProg, "u_prevBg")
             bindTex(1, lowTex, bgProg, "u_video")
             GLES30.glUniform1f(loc(bgProg, "u_alpha"), alpha)
+            // Large differences move by less than one 8-bit step per update and would never settle, so once a second
+            // every difference shrinks by at least one step
+            bgUpdates++
+            GLES30.glUniform1f(loc(bgProg, "u_settle"), if (bgUpdates % 4 == 0) 1f else 0f)
             GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
             bgIdx = nextBg
             // The same slow average at full camera detail
@@ -1128,6 +1133,7 @@ out vec4 outColor;
 uniform sampler2D u_prevBg;
 uniform sampler2D u_video;
 uniform float u_alpha;
+uniform float u_settle;
 void main() {
     vec3 prev = texture(u_prevBg, v_uv).rgb;
     vec3 curr = texture(u_video, v_uv).rgb;
@@ -1136,7 +1142,7 @@ void main() {
     float a = (u_alpha >= 0.99) ? 1.0 : mix(u_alpha, u_alpha * 0.18, moving);
     vec3 delta = curr - prev;
     vec3 stepVec = delta * a;
-    float minStep = (u_alpha >= 0.99) ? 0.0 : mix(1.0 / 255.0, 0.0, moving);
+    float minStep = (u_alpha >= 0.99) ? 0.0 : mix(1.0 / 255.0, u_settle / 255.0, moving);
     vec3 nudged = sign(delta) * max(abs(stepVec), min(abs(delta), vec3(minStep)));
     outColor = vec4(clamp(prev + nudged, 0.0, 1.0), 1.0);
 }
@@ -1287,7 +1293,9 @@ void main() {
     vec3 sceneCoarse = texture(u_sceneCoarse, v_uv).rgb;
     float plant = max(stirring, max(smoothstep(0.05, 0.12, leafy), smoothstep(0.10, 0.25, saturation(sceneCoarse))));
     float change = length(texture(u_liveCoarse, v_uv).rgb - sceneCoarse);
-    moving *= mix(1.0, smoothstep(0.06, 0.14, change), plant);
+    // Elsewhere a much smaller change will do, but not none: a slight wobble of the camera moves sharp edges, such as
+    // a lawn against a wall, without changing the colour of the area.
+    moving *= smoothstep(mix(0.025, 0.06, plant), mix(0.055, 0.14, plant), change);
 
     // Colourful detail (leaves, tiles) may show; dark overhead wires would only blur against their snowy copies
     float detail = texture(u_detail, v_uv).r * 0.75 * smoothstep(0.06, 0.22, saturation(texture(u_scene, v_uv).rgb));
