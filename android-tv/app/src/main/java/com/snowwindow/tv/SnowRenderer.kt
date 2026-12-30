@@ -42,6 +42,7 @@ class SnowRenderer(
     private val snowTwinDayFile get() = File(context.filesDir, "snow-twin.img")
     private val snowTwinNightFile get() = File(context.filesDir, "snow-twin-night.img")
     private val baseSnapFile get() = File(context.filesDir, "base-snapshot.img")
+    private val baseSnapNightFile get() = File(context.filesDir, "base-snapshot-night.img")
 
     @Volatile private var state = SnowState()
     @Volatile private var gustTarget = 0f
@@ -113,6 +114,7 @@ class SnowRenderer(
         state = newState
         if (srcChanged) {
             bgNeedsReset.set(true)
+            reloadTwinPending.set(true)
             targetOffX = 0f
             targetOffY = 0f
             twinOffX = 0f
@@ -474,18 +476,45 @@ class SnowRenderer(
     }
 
     private fun loadTwinOrDemoTextures() {
-        val loadedCustomDay = if (snowTwinDayFile.exists()) loadFileTexture(snowTwinTex, snowTwinDayFile) else false
-        if (loadedCustomDay) {
-            val loadedBase = if (baseSnapFile.exists()) loadFileTexture(baseSnapTex, baseSnapFile, cacheEdges = true) else false
-            if (!loadedBase) loadAssetTexture(baseSnapTex, "demo-clear.jpg", cacheEdges = true)
-            hasTwin = true
-        } else {
+        if (state.source == "demo") {
             loadAssetTexture(baseSnapTex, "demo-clear.jpg", cacheEdges = true)
             hasTwin = loadAssetTexture(snowTwinTex, "demo-snow.jpg")
+            hasNightTwin = loadAssetTexture(snowTwinNightTex, "demo-snow-night.jpg")
+            return
         }
 
-        val loadedCustomNight = if (snowTwinNightFile.exists()) loadFileTexture(snowTwinNightTex, snowTwinNightFile) else false
-        hasNightTwin = if (loadedCustomNight) true else loadAssetTexture(snowTwinNightTex, "demo-snow-night.jpg")
+        val hasDayFile = snowTwinDayFile.exists()
+        val hasNightFile = snowTwinNightFile.exists()
+        when {
+            !hasDayFile && !hasNightFile -> {
+                hasTwin = false
+                hasNightTwin = false
+                baseEdges = null
+            }
+            hasDayFile && hasNightFile -> {
+                hasTwin = loadFileTexture(snowTwinTex, snowTwinDayFile)
+                hasNightTwin = loadFileTexture(snowTwinNightTex, snowTwinNightFile)
+                val loadedBase = (baseSnapFile.exists() && loadFileTexture(baseSnapTex, baseSnapFile, cacheEdges = true)) ||
+                    (baseSnapNightFile.exists() && loadFileTexture(baseSnapTex, baseSnapNightFile, cacheEdges = true))
+                if (!loadedBase) loadFileTexture(baseSnapTex, snowTwinDayFile, cacheEdges = true)
+            }
+            hasDayFile -> {
+                hasTwin = loadFileTexture(snowTwinTex, snowTwinDayFile)
+                hasNightTwin = false
+                val loadedBase = baseSnapFile.exists() && loadFileTexture(baseSnapTex, baseSnapFile, cacheEdges = true)
+                if (!loadedBase) loadFileTexture(baseSnapTex, snowTwinDayFile, cacheEdges = true)
+            }
+            else -> {
+                // Night-only custom twin: bind into both slots so the demo backyard never bleeds in
+                val loaded = loadFileTexture(snowTwinNightTex, snowTwinNightFile) &&
+                    loadFileTexture(snowTwinTex, snowTwinNightFile)
+                hasTwin = loaded
+                hasNightTwin = loaded
+                val loadedBase = (baseSnapNightFile.exists() && loadFileTexture(baseSnapTex, baseSnapNightFile, cacheEdges = true)) ||
+                    (baseSnapFile.exists() && loadFileTexture(baseSnapTex, baseSnapFile, cacheEdges = true))
+                if (!loadedBase) loadFileTexture(baseSnapTex, snowTwinNightFile, cacheEdges = true)
+            }
+        }
     }
 
     private fun flipVertical(src: Bitmap): Bitmap {
@@ -741,19 +770,20 @@ void main() {
     vec3 scene = live;
 
     if (u_engineMode == 0 && u_hasTwin == 1) {
-        vec3 dayTwin = texture(u_snowTwin, twinUv).rgb;
-        vec3 nightTwin = u_hasNightTwin == 1 ? texture(u_snowTwinNight, twinUv).rgb : (dayTwin * vec3(0.24, 0.30, 0.44));
-        vec3 twinRaw = mix(dayTwin, nightTwin, u_nightBlend);
-
         vec3 liveAvg = blur5(u_video, uv, vec2(0.045));
         vec3 baseAvg = blur5(u_baseSnap, twinUv, vec2(0.045));
+        vec3 dayTwin = texture(u_snowTwin, twinUv).rgb;
+        vec3 nightFallback = dayTwin * mix(vec3(0.86, 0.92, 1.04), vec3(0.42, 0.50, 0.66), smoothstep(0.32, 0.62, luma(liveAvg)));
+        vec3 nightTwin = u_hasNightTwin == 1 ? texture(u_snowTwinNight, twinUv).rgb : nightFallback;
+        vec3 twinRaw = mix(dayTwin, nightTwin, u_nightBlend);
+
         float ratio = clamp(max(0.04, luma(liveAvg)) / max(0.04, luma(baseAvg)), 0.30, 1.65);
         vec3 relTint = clamp((liveAvg + 0.08) / (baseAvg + 0.08), 0.65, 1.45);
         float adapt = u_lightingAdapt * (1.0 - u_nightBlend * (u_hasNightTwin == 1 ? 0.65 : 0.0));
         float lumRatio = mix(1.0, ratio, adapt);
         vec3 adapted = clamp(twinRaw * mix(vec3(lumRatio), relTint * 0.98, adapt * 0.45), 0.0, 1.0);
 
-        float diff = clamp((luma(dayTwin) - luma(texture(u_baseSnap, twinUv).rgb)) * 1.4, -0.1, 0.8);
+        float diff = clamp((luma(twinRaw) - luma(texture(u_baseSnap, twinUv).rgb)) * 1.4, -0.1, 0.8);
         float thr = clamp(0.68 - diff * 0.55 - (drift - 0.5) * 0.36 - (1.0 - uv.y) * 0.16, 0.02, 0.98);
         float accum = 0.0;
         if (u_groundSnow > 0.002) {
@@ -761,7 +791,8 @@ void main() {
             accum = mix(accum, smoothstep(0.0, 0.15, u_groundSnow), smoothstep(0.82, 1.0, u_groundSnow));
         }
         accum *= (1.0 - motion * 0.92);
-        vec3 gradedBase = mix(live, live * vec3(0.32, 0.38, 0.54), u_nightBlend * 0.65);
+        float brightDay = smoothstep(0.28, 0.58, luma(liveAvg));
+        vec3 gradedBase = mix(live, live * vec3(0.32, 0.38, 0.54), u_nightBlend * 0.65 * brightDay);
         scene = mix(gradedBase, adapted, accum);
         scene = mix(scene, vec3(luma(scene)) * vec3(0.92, 0.97, 1.05), 0.18 * u_groundSnow * (1.0 - accum * 0.5));
     } else {

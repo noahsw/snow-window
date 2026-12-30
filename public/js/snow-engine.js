@@ -165,16 +165,18 @@ void main() {
 
   if (u_engineMode == 0 && u_hasTwin == 1) {
     // --- AI SNOW TWIN MODE (Day + Night auto-crossfade) ---
-    vec3 dayTwin = texture(u_snowTwin, twinUv).rgb;
-    vec3 nightTwin = u_hasNightTwin == 1
-      ? texture(u_snowTwinNight, twinUv).rgb
-      : (dayTwin * vec3(0.24, 0.30, 0.44));
-    vec3 twinRaw = mix(dayTwin, nightTwin, u_nightBlend);
-
     // Wide blurred illumination ratio between live video and base reference snapshot
     vec2 wideSpread = vec2(0.045, 0.045);
     vec3 liveAvg = sampleBlur5(u_video, safeUv, wideSpread);
     vec3 baseAvg = sampleBlur5(u_baseSnap, twinUv, wideSpread);
+
+    vec3 dayTwin = texture(u_snowTwin, twinUv).rgb;
+    vec3 nightFallback = dayTwin * mix(vec3(0.86, 0.92, 1.04), vec3(0.42, 0.50, 0.66), smoothstep(0.32, 0.62, luma(liveAvg)));
+    vec3 nightTwin = u_hasNightTwin == 1
+      ? texture(u_snowTwinNight, twinUv).rgb
+      : nightFallback;
+    vec3 twinRaw = mix(dayTwin, nightTwin, u_nightBlend);
+
     float liveLum = max(0.04, luma(liveAvg));
     float baseLum = max(0.04, luma(baseAvg));
     float ratio = clamp(liveLum / baseLum, 0.30, 1.65);
@@ -186,8 +188,8 @@ void main() {
     vec3 adaptedTwin = twinRaw * mix(vec3(lumRatio), relTint * 0.98, adaptStrength * 0.45);
     adaptedTwin = clamp(adaptedTwin, 0.0, 1.0);
 
-    // Organic accumulation order using daylight twin brightness delta so bare ground transitions cleanly
-    float twinLumDiff = clamp((luma(dayTwin) - luma(texture(u_baseSnap, twinUv).rgb)) * 1.4, -0.1, 0.8);
+    // Organic accumulation order using active twin brightness delta so bare ground transitions cleanly
+    float twinLumDiff = clamp((luma(twinRaw) - luma(texture(u_baseSnap, twinUv).rgb)) * 1.4, -0.1, 0.8);
     float threshold = clamp(0.68 - twinLumDiff * 0.55 - (driftNoise - 0.5) * 0.36 - (1.0 - safeUv.y) * 0.16, 0.02, 0.98);
 
     float accum = 0.0;
@@ -202,7 +204,8 @@ void main() {
     accum *= (1.0 - forceClear * 0.95);
     accum *= (1.0 - motionMask * 0.92);
 
-    vec3 gradedBase = mix(liveColor, liveColor * vec3(0.32, 0.38, 0.54), u_nightBlend * 0.65);
+    float brightDay = smoothstep(0.28, 0.58, luma(liveAvg));
+    vec3 gradedBase = mix(liveColor, liveColor * vec3(0.32, 0.38, 0.54), u_nightBlend * 0.65 * brightDay);
     scene = mix(gradedBase, adaptedTwin, accum);
 
     float bareLum = luma(scene);
@@ -703,6 +706,15 @@ export class SnowWindowEngine {
     return { clearImg, snowImg, nightImg };
   }
 
+  clearTwins() {
+    this.hasTwin = false;
+    this.hasNightTwin = false;
+    this.baseEdges = null;
+    this.targetTwinOffset = [0, 0];
+    this.twinOffset = [0, 0];
+    this._consecutiveNudged = 0;
+  }
+
   async loadTwinUrls(daySnowUrl, baseUrl, nightSnowUrl) {
     const stamp = `t=${Date.now()}`;
     const withStamp = (u) => `${u}${u.includes('?') ? '&' : '?'}${stamp}`;
@@ -713,18 +725,24 @@ export class SnowWindowEngine {
     ]);
     if (snowImg) {
       this._uploadTextureSource(this.snowTwinTex, snowImg);
-      this.hasTwin = true;
     }
+    this.hasTwin = Boolean(snowImg);
     if (nightImg) {
       this._uploadTextureSource(this.snowTwinNightTex, nightImg);
-      this.hasNightTwin = true;
     }
+    this.hasNightTwin = Boolean(nightImg);
     if (baseImg) {
       this._uploadTextureSource(this.baseSnapTex, baseImg);
       this._cacheBaseEdgesFromElement(baseImg);
-    } else if (this.demoImg) {
+    } else if (this.state.source === 'demo' && this.demoImg) {
       this._uploadTextureSource(this.baseSnapTex, this.demoImg);
       this._cacheBaseEdgesFromElement(this.demoImg);
+    } else if (snowImg || nightImg) {
+      const ref = snowImg || nightImg;
+      this._uploadTextureSource(this.baseSnapTex, ref);
+      this._cacheBaseEdgesFromElement(ref);
+    } else {
+      this.baseEdges = null;
     }
   }
 

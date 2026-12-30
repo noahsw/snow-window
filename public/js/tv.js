@@ -50,13 +50,16 @@ function revealHud() {
 
 async function reloadTwins() {
   try {
-    const dayUrl = hasCustomDayTwin ? '/api/twin/snow?slot=day' : '/assets/demo-snow.jpg';
-    const baseUrl = hasCustomDayTwin ? '/api/twin/base?slot=day' : '/assets/demo-clear.jpg';
-    const nightUrl = hasCustomNightTwin ? '/api/twin/snow?slot=night' : '/assets/demo-snow-night.jpg';
-    if (!hasCustomDayTwin && !hasCustomNightTwin) {
+    if (state.source === 'demo' && !hasCustomDayTwin && !hasCustomNightTwin) {
       await engine.loadDemoAssets('/assets/demo-clear.jpg', '/assets/demo-snow.jpg', '/assets/demo-snow-night.jpg');
+    } else if (state.source !== 'demo' && !hasCustomDayTwin && !hasCustomNightTwin) {
+      engine.clearTwins();
+    } else if (hasCustomDayTwin && !hasCustomNightTwin) {
+      await engine.loadTwinUrls('/api/twin/snow?slot=day', '/api/twin/base?slot=day', null);
+    } else if (!hasCustomDayTwin && hasCustomNightTwin) {
+      await engine.loadTwinUrls('/api/twin/snow?slot=night', '/api/twin/base?slot=night', '/api/twin/snow?slot=night');
     } else {
-      await engine.loadTwinUrls(dayUrl, baseUrl, nightUrl);
+      await engine.loadTwinUrls('/api/twin/snow?slot=day', '/api/twin/base?slot=day', '/api/twin/snow?slot=night');
     }
   } catch {
     // Ignore transient reload error
@@ -157,9 +160,13 @@ function connectWs() {
       if (msg.hasCustomMask) await loadMask();
       syncAudio();
     } else if (msg.type === 'state' && msg.state) {
+      const prevSource = state.source;
       state = { ...state, ...msg.state };
       engine.setState(state);
       syncMsePlayer();
+      if (state.source !== prevSource) {
+        await reloadTwins();
+      }
       if (msg.state.audioEnabled !== undefined && audio.ctx) {
         audio.setEnabled(msg.state.audioEnabled);
       }

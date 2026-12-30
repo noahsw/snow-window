@@ -289,6 +289,10 @@ class TvWebServer(
                         preferredProvider = resolved.first,
                     )
                     if (slot == "night") {
+                        File(context.filesDir, "base-snapshot-night.img").writeBytes(snap)
+                        if (!File(context.filesDir, "base-snapshot.img").exists()) {
+                            File(context.filesDir, "base-snapshot.img").writeBytes(snap)
+                        }
                         File(context.filesDir, "snow-twin-night.img").writeBytes(result.bytes)
                     } else {
                         File(context.filesDir, "base-snapshot.img").writeBytes(snap)
@@ -316,6 +320,12 @@ class TvWebServer(
                         return
                     }
                     if (slot == "night") {
+                        callbacks.captureSnapshotJpeg()?.let {
+                            File(context.filesDir, "base-snapshot-night.img").writeBytes(it)
+                            if (!File(context.filesDir, "base-snapshot.img").exists()) {
+                                File(context.filesDir, "base-snapshot.img").writeBytes(it)
+                            }
+                        }
                         File(context.filesDir, "snow-twin-night.img").writeBytes(snowBytes)
                     } else {
                         callbacks.captureSnapshotJpeg()?.let {
@@ -334,6 +344,7 @@ class TvWebServer(
                     }
                     if (slotParam == "night" || slotParam == "all") {
                         File(context.filesDir, "snow-twin-night.img").delete()
+                        File(context.filesDir, "base-snapshot-night.img").delete()
                     }
                     callbacks.onTwinUpdated(slotParam)
                     sendJson(200, JSONObject().put("ok", true))

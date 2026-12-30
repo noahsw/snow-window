@@ -172,9 +172,17 @@ class MainActivity : Activity() {
                 override fun captureSnapshotJpeg(): ByteArray? = renderer.captureSnapshotJpeg(glView)
                 override fun onTwinUpdated(slot: String) {
                     renderer.requestTwinReload()
-                    val patch = if (slot == "night") state.copy(engineMode = "twin", nightMode = "night") else state.copy(engineMode = "twin")
-                    applyState(patch, announce = false)
-                    showToast(if (slot == "night") "Night Snow Twin updated!" else "Day Snow Twin updated!")
+                    when (slot) {
+                        "all" -> showToast("Snow Twins cleared")
+                        "night" -> {
+                            applyState(state.copy(engineMode = "twin", nightMode = "night"), announce = false)
+                            showToast("Night Snow Twin updated!")
+                        }
+                        else -> {
+                            applyState(state.copy(engineMode = "twin"), announce = false)
+                            showToast("Day Snow Twin updated!")
+                        }
+                    }
                 }
             },
         )

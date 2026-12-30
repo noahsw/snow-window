@@ -115,8 +115,10 @@ function signedPct(v) {
 }
 
 function sendPatch(patch, { immediate = false } = {}) {
+  const prevSource = state.source;
   state = { ...state, ...patch };
   engine.setState(state);
+  if (state.source !== prevSource) reloadTwinAssets();
   syncAudioFromState();
   renderUiFromState();
 
@@ -415,13 +417,16 @@ function closeTwinWizard() {
 
 async function reloadTwinAssets() {
   try {
-    if (!hasCustomDayTwin && !hasCustomNightTwin) {
+    if (state.source === 'demo' && !hasCustomDayTwin && !hasCustomNightTwin) {
       await engine.loadDemoAssets('/assets/demo-clear.jpg', '/assets/demo-snow.jpg', '/assets/demo-snow-night.jpg');
+    } else if (state.source !== 'demo' && !hasCustomDayTwin && !hasCustomNightTwin) {
+      engine.clearTwins();
+    } else if (hasCustomDayTwin && !hasCustomNightTwin) {
+      await engine.loadTwinUrls('/api/twin/snow?slot=day', '/api/twin/base?slot=day', null);
+    } else if (!hasCustomDayTwin && hasCustomNightTwin) {
+      await engine.loadTwinUrls('/api/twin/snow?slot=night', '/api/twin/base?slot=night', '/api/twin/snow?slot=night');
     } else {
-      const dayUrl = hasCustomDayTwin ? '/api/twin/snow?slot=day' : '/assets/demo-snow.jpg';
-      const baseUrl = hasCustomDayTwin ? '/api/twin/base?slot=day' : '/assets/demo-clear.jpg';
-      const nightUrl = hasCustomNightTwin ? '/api/twin/snow?slot=night' : '/assets/demo-snow-night.jpg';
-      await engine.loadTwinUrls(dayUrl, baseUrl, nightUrl);
+      await engine.loadTwinUrls('/api/twin/snow?slot=day', '/api/twin/base?slot=day', '/api/twin/snow?slot=night');
     }
   } catch {
     // Keep existing texture
@@ -477,9 +482,13 @@ function connectWebSocket() {
       renderUiFromState();
       renderCameraStatus();
     } else if (msg.type === 'state' && msg.state) {
+      const prevSource = state.source;
       state = { ...state, ...msg.state };
       engine.setState(state);
       syncMsePlayer();
+      if (state.source !== prevSource) {
+        await reloadTwinAssets();
+      }
       syncAudioFromState();
       renderUiFromState();
     } else if (msg.type === 'gust') {
