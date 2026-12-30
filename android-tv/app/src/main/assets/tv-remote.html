@@ -128,13 +128,14 @@
         <button class="btn" data-night="night" type="button">Night</button>
       </div>
       <div class="row">
+        <button class="btn" data-engine="twin" type="button">AI Snow Twin</button>
+        <button class="btn" data-engine="shader" type="button">Shader Mode</button>
+      </div>
+      <div class="row">
         <button class="btn" id="buildupBtn" type="button">Buildup Off</button>
         <button class="btn" id="splitBtn" type="button">Before / After</button>
       </div>
-      <div class="row">
-        <button class="btn" id="audioBtn" type="button">Sound Off</button>
-        <button class="btn" id="engineBtn" type="button">AI Snow Twin</button>
-      </div>
+      <button class="btn" id="audioBtn" type="button">Sound Off</button>
       <div class="sl-row"><div class="sl-head"><span>Wind Volume</span><span class="sl-val" id="vWindVol">55%</span></div><input id="sWindVol" type="range" min="0" max="1" step="0.01" value="0.55" /></div>
       <div class="sl-row"><div class="sl-head"><span>Fireplace Volume</span><span class="sl-val" id="vFireVol">35%</span></div><input id="sFireVol" type="range" min="0" max="1" step="0.01" value="0.35" /></div>
     </div>
@@ -197,6 +198,10 @@
         </div>
       </div>
       <div class="callout" id="twinSlotSummary">Day: Not generated · Night: Not generated</div>
+      <div class="callout warn hidden" id="shaderModeWarn">
+        <div>Your TV is in Shader Mode (not showing your AI Snow Twins).</div>
+        <button class="btn primary" id="switchToTwinBtn" type="button" style="margin-top:8px;width:100%;">Switch TV to AI Snow Twin</button>
+      </div>
       <button class="btn" id="twinCompareBtn" type="button">Compare Before / After on TV</button>
     </div>
 
@@ -413,9 +418,15 @@ function renderTwinStatus(ts, forceReloadImg = false) {
   });
   const hasSlot = slot === 'night' ? !!twinStatus.hasNightTwin : !!twinStatus.hasDayTwin;
   const label = slot === 'night' ? 'Night' : 'Day';
+  const isShader = state.engineMode === 'shader';
   const badge = $('twinPreviewBadge');
-  badge.className = 'pill' + (hasSlot ? ' ok' : '');
-  badge.textContent = hasSlot ? 'Active on TV' : 'Not generated yet';
+  if (isShader) {
+    badge.className = 'pill';
+    badge.textContent = 'Paused (Shader Mode)';
+  } else {
+    badge.className = 'pill' + (hasSlot ? ' ok' : '');
+    badge.textContent = hasSlot ? 'Active on TV' : 'Not generated yet';
+  }
   const img = $('twinPreviewImg');
   const empty = $('twinPreviewEmpty');
   if (hasSlot) {
@@ -434,12 +445,27 @@ function renderTwinStatus(ts, forceReloadImg = false) {
     $('twinEmptyTitle').textContent = 'No custom ' + label + ' twin yet';
     empty.classList.remove('hidden');
   }
-  $('twinSlotSummary').className = 'callout' + ((twinStatus.hasDayTwin || twinStatus.hasNightTwin) ? ' ok' : '');
-  $('twinSlotSummary').textContent =
-    'Day: ' + (twinStatus.hasDayTwin ? 'Active' : 'Not generated') +
-    ' · Night: ' + (twinStatus.hasNightTwin ? 'Active' : 'Not generated') +
-    ' · Light now: ' + (twinStatus.detectedSlot === 'night' ? 'Night' : 'Day') +
-    ' (' + Math.round((twinStatus.ambientLuma || 0) * 100) + '%)';
+  const dayReady = !!twinStatus.hasDayTwin;
+  const nightReady = !!twinStatus.hasNightTwin;
+  const warnBox = $('shaderModeWarn');
+  if (warnBox) warnBox.classList.toggle('hidden', !isShader);
+  if (isShader) {
+    $('twinSlotSummary').className = 'callout warn';
+    $('twinSlotSummary').textContent =
+      'TV is in Shader Mode · Day: ' + (dayReady ? 'Saved' : 'None') +
+      ' · Night: ' + (nightReady ? 'Saved' : 'None');
+  } else {
+    const modeTag = (state.nightMode || 'auto') === 'auto' ? 'Auto' : 'Manual';
+    const nb = (typeof twinStatus.nightBlend === 'number')
+      ? twinStatus.nightBlend
+      : (twinStatus.detectedSlot === 'night' ? 1 : 0);
+    const showing = (nb >= 0.7) ? 'Night Twin' : (nb <= 0.3) ? 'Day Twin' : 'Day/Night Blend';
+    $('twinSlotSummary').className = 'callout' + ((dayReady || nightReady) ? ' ok' : '');
+    $('twinSlotSummary').textContent =
+      'Day: ' + (dayReady ? 'Ready' : 'Not generated') +
+      ' · Night: ' + (nightReady ? 'Ready' : 'Not generated') +
+      ' · Showing: ' + showing + ' (' + modeTag + ')';
+  }
   renderDepthStatus(forceReloadImg);
   renderAutoCaptureStatus();
 }
@@ -465,9 +491,8 @@ function renderState() {
   $('twinCompareBtn').textContent = state.splitCompare ? 'Hide Before / After on TV' : 'Compare Before / After on TV';
   $('audioBtn').classList.toggle('active', !!state.audioEnabled);
   $('audioBtn').textContent = state.audioEnabled ? 'Sound On' : 'Sound Off';
-  const twin = state.engineMode !== 'shader';
-  $('engineBtn').classList.toggle('active', twin);
-  $('engineBtn').textContent = twin ? 'AI Snow Twin' : 'Shader Mode';
+  const curEngine = state.engineMode === 'shader' ? 'shader' : 'twin';
+  document.querySelectorAll('[data-engine]').forEach((b) => b.classList.toggle('active', b.dataset.engine === curEngine));
   const nm = state.nightMode || 'auto';
   document.querySelectorAll('[data-night]').forEach((b) => b.classList.toggle('active', b.dataset.night === nm));
   if ($('autoCaptureChk') && document.activeElement !== $('autoCaptureChk')) {
@@ -476,7 +501,7 @@ function renderState() {
   if ($('depthOccChk') && document.activeElement !== $('depthOccChk')) {
     $('depthOccChk').checked = state.depthOcclusion !== false;
   }
-  renderAutoCaptureStatus();
+  renderTwinStatus(twinStatus);
 }
 
 function renderCam(cam) {
@@ -608,7 +633,10 @@ $('buildupBtn').onclick = () => sendPatch({ autoBuildup: !state.autoBuildup, pre
 $('splitBtn').onclick = () => sendPatch({ splitCompare: !state.splitCompare }, true);
 $('twinCompareBtn').onclick = () => sendPatch({ splitCompare: !state.splitCompare }, true);
 $('audioBtn').onclick = () => sendPatch({ audioEnabled: !state.audioEnabled }, true);
-$('engineBtn').onclick = () => sendPatch({ engineMode: state.engineMode === 'shader' ? 'twin' : 'shader' }, true);
+document.querySelectorAll('[data-engine]').forEach((b) => {
+  b.onclick = () => sendPatch({ engineMode: b.dataset.engine === 'shader' ? 'shader' : 'twin' }, true);
+});
+if ($('switchToTwinBtn')) $('switchToTwinBtn').onclick = () => sendPatch({ engineMode: 'twin' }, true);
 $('autoCaptureChk').onchange = (e) => sendPatch({ autoCaptureTwins: e.target.checked }, true);
 $('depthOccChk').onchange = (e) => sendPatch({ depthOcclusion: e.target.checked }, true);
 $('genDepthBtn').onclick = async () => {

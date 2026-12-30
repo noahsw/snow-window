@@ -48,4 +48,23 @@ class SnowSecurityTest {
             assertTrue(s.haze in 0f..1f)
         }
     }
+
+    @Test
+    fun migrateLegacyStateHealsShaderFallbackAndResetsLegacyLightingAdapt() {
+        val legacy = SnowState(engineMode = "shader", autoNudgeFallback = true, lightingAdapt = 0.75f)
+        val healed = SnowState.migrateLegacyState(legacy, schemaVersion = 1, hasCustomTwin = true)
+        assertEquals("twin", healed.engineMode)
+        assertFalse(healed.autoNudgeFallback)
+        assertEquals(0.45f, healed.lightingAdapt, 0.001f)
+
+        val current = SnowState.migrateLegacyState(legacy, schemaVersion = SnowState.CURRENT_SCHEMA_VERSION, hasCustomTwin = true)
+        assertEquals("shader", current.engineMode)
+        assertTrue(current.autoNudgeFallback)
+        assertEquals(0.75f, current.lightingAdapt, 0.001f)
+
+        val noTwin = SnowState.migrateLegacyState(legacy, schemaVersion = 1, hasCustomTwin = false)
+        assertEquals("shader", noTwin.engineMode)
+        assertFalse(noTwin.autoNudgeFallback)
+        assertEquals(0.45f, noTwin.lightingAdapt, 0.001f)
+    }
 }

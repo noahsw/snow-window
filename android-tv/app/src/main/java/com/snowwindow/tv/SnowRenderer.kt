@@ -120,6 +120,14 @@ class SnowRenderer(
         private set
     @Volatile var hasCustomNight: Boolean = false
         private set
+    @Volatile var hasLoadedTwin: Boolean = false
+        private set
+    @Volatile var hasLoadedNightTwin: Boolean = false
+        private set
+    @Volatile var hasLoadedDepth: Boolean = false
+        private set
+    @Volatile var currentNightBlend: Float = 0f
+        private set
 
     fun updateState(newState: SnowState) {
         val srcChanged = newState.source != state.source
@@ -314,6 +322,7 @@ class SnowRenderer(
             }
         }
         smoothNightBlend += (targetNight - smoothNightBlend) * min(1f, dt * 3.0f)
+        currentNightBlend = smoothNightBlend
         twinOffX += (targetOffX - twinOffX) * min(1f, dt * 2.0f)
         twinOffY += (targetOffY - twinOffY) * min(1f, dt * 2.0f)
 
@@ -502,6 +511,9 @@ class SnowRenderer(
             loadAssetTexture(baseSnapTex, "demo-clear.jpg", cacheEdges = true)
             hasTwin = loadAssetTexture(snowTwinTex, "demo-snow.jpg")
             hasNightTwin = loadAssetTexture(snowTwinNightTex, "demo-snow-night.jpg")
+            hasLoadedTwin = hasTwin
+            hasLoadedNightTwin = hasNightTwin
+            hasLoadedDepth = hasDepthMap
             return
         }
 
@@ -560,39 +572,65 @@ class SnowRenderer(
                 hasBaseNight = baseSnapNightFile.exists() && loadFileTexture(baseSnapNightTex, baseSnapNightFile)
             }
         }
+        hasLoadedTwin = hasTwin
+        hasLoadedNightTwin = hasNightTwin
+        hasLoadedDepth = hasDepthMap
     }
 
-    private fun flipVertical(src: Bitmap): Bitmap {
-        val m = Matrix().apply { postScale(1f, -1f) }
-        return Bitmap.createBitmap(src, 0, 0, src.width, src.height, m, false)
+    private fun flipAndCapBitmap(src: Bitmap, maxWidth: Int = 1920, maxHeight: Int = 1080): Bitmap {
+        val scale = minOf(
+            1f,
+            maxWidth.toFloat() / src.width.coerceAtLeast(1),
+            maxHeight.toFloat() / src.height.coerceAtLeast(1),
+        )
+        val m = Matrix().apply { postScale(scale, -scale) }
+        return Bitmap.createBitmap(src, 0, 0, src.width, src.height, m, true)
     }
 
     private fun loadAssetTexture(tex: Int, assetName: String, cacheEdges: Boolean = false): Boolean {
         return try {
             val bmp = context.assets.open(assetName).use { BitmapFactory.decodeStream(it) } ?: return false
-            val flipped = flipVertical(bmp)
+            val flipped = flipAndCapBitmap(bmp, 1920, 1080)
             if (flipped !== bmp) bmp.recycle()
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex)
             GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, flipped, 0)
             if (cacheEdges) cacheBaseEdgesFromBitmap(flipped)
             flipped.recycle()
             true
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             false
         }
     }
 
     private fun loadFileTexture(tex: Int, file: File, cacheEdges: Boolean = false): Boolean {
         return try {
-            val bmp = BitmapFactory.decodeFile(file.absolutePath) ?: return false
-            val flipped = flipVertical(bmp)
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
+            var sample = 1
+            while (bounds.outWidth / sample > 3840 || bounds.outHeight / sample > 2160) {
+                sample *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            val bmp = try {
+                BitmapFactory.decodeFile(file.absolutePath, decodeOpts)
+            } catch (_: OutOfMemoryError) {
+                val retryOpts = BitmapFactory.Options().apply {
+                    inSampleSize = (sample * 2).coerceAtLeast(2)
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
+                BitmapFactory.decodeFile(file.absolutePath, retryOpts)
+            } ?: return false
+            val flipped = flipAndCapBitmap(bmp, 1920, 1080)
             if (flipped !== bmp) bmp.recycle()
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex)
             GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, flipped, 0)
             if (cacheEdges) cacheBaseEdgesFromBitmap(flipped)
             flipped.recycle()
             true
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             false
         }
     }

@@ -33,6 +33,7 @@ class TvWebServer(
         fun disconnectTapo(): JSONObject
         fun captureSnapshotJpeg(): ByteArray?
         fun getAmbientLuma(): Float
+        fun getRenderStatus(): JSONObject
         fun onTwinUpdated(slot: String)
         fun onDepthUpdated()
     }
@@ -50,6 +51,8 @@ class TvWebServer(
         val depthFile = File(context.filesDir, "depth-map.img")
         val luma = callbacks.getAmbientLuma()
         val st = callbacks.getState()
+        val renderStatus = callbacks.getRenderStatus()
+        val activeEngine = if (st.engineMode == "shader") "shader" else if (renderStatus.optBoolean("rendererHasTwin", false)) "twin" else "shader"
         return JSONObject()
             .put("hasDayTwin", dayFile.exists())
             .put("hasNightTwin", nightFile.exists())
@@ -60,6 +63,11 @@ class TvWebServer(
             .put("depthOcclusion", st.depthOcclusion)
             .put("ambientLuma", luma.toDouble())
             .put("detectedSlot", AutoCapturePolicy.resolveSlot("auto", luma))
+            .put("rendererHasTwin", renderStatus.optBoolean("rendererHasTwin", false))
+            .put("rendererHasNightTwin", renderStatus.optBoolean("rendererHasNightTwin", false))
+            .put("rendererHasDepth", renderStatus.optBoolean("rendererHasDepth", false))
+            .put("nightBlend", renderStatus.optDouble("nightBlend", 0.0))
+            .put("activeEngine", activeEngine)
             .put("autoCaptureTwins", st.autoCaptureTwins)
             .put("autoCaptureCount", st.autoCaptureCount)
             .put("autoCaptureLimit", AutoCapturePolicy.MAX_AUTO_CAPTURES)

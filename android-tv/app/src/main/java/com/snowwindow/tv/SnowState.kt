@@ -119,6 +119,23 @@ data class SnowState(
         put("windVolume", windVolume.toDouble())
         put("fireplaceVolume", fireplaceVolume.toDouble())
     }
+
+    companion object {
+        const val CURRENT_SCHEMA_VERSION = 2
+
+        fun migrateLegacyState(
+            loaded: SnowState,
+            schemaVersion: Int,
+            hasCustomTwin: Boolean,
+        ): SnowState {
+            if (schemaVersion >= CURRENT_SCHEMA_VERSION) return loaded
+            return loaded.copy(
+                autoNudgeFallback = false,
+                engineMode = if (hasCustomTwin) "twin" else loaded.engineMode,
+                lightingAdapt = if (kotlin.math.abs(loaded.lightingAdapt - 0.75f) < 0.01f) 0.45f else loaded.lightingAdapt,
+            )
+        }
+    }
 }
 
 data class SnowPreset(

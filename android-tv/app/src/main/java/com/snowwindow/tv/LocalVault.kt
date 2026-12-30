@@ -96,7 +96,7 @@ class LocalVault(private val dir: File) {
     fun saveState(state: SnowState) = synchronized(lock) {
         try {
             val tmp = File(dir, "state.json.tmp")
-            tmp.writeText(state.toJson().toString())
+            tmp.writeText(state.toJson().put("schemaVersion", SnowState.CURRENT_SCHEMA_VERSION).toString())
             tmp.renameTo(stateFile)
         } catch (_: Exception) {}
     }
@@ -104,7 +104,17 @@ class LocalVault(private val dir: File) {
     fun loadState(): SnowState = synchronized(lock) {
         if (!stateFile.exists()) return SnowState()
         return try {
-            SnowState().applyJsonPatch(JSONObject(stateFile.readText()))
+            val raw = JSONObject(stateFile.readText())
+            val loaded = SnowState().applyJsonPatch(raw)
+            val schemaVersion = raw.optInt("schemaVersion", 1)
+            if (schemaVersion < SnowState.CURRENT_SCHEMA_VERSION) {
+                val hasCustomTwin = File(dir, "snow-twin.img").exists() || File(dir, "snow-twin-night.img").exists()
+                val migrated = SnowState.migrateLegacyState(loaded, schemaVersion, hasCustomTwin)
+                saveState(migrated)
+                migrated
+            } else {
+                loaded
+            }
         } catch (_: Exception) {
             SnowState()
         }
