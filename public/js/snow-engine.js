@@ -390,7 +390,7 @@ float snowLayer(vec2 uv, float scale, float speedMult, float windMult, float flu
     float vx = effectiveWind * 0.72;
     float vy = -speedMult * 0.9;
     float stretch = 1.0 + clamp(length(vec2(vx, vy)) * (0.65 + u_nightBlend * 0.55), 0.0, 2.2);
-    float angle = atan(vx, max(0.08, -vy));
+    float angle = -atan(vx, max(0.08, -vy));
     float ca = cos(angle);
     float sa = sin(angle);
     vec2 rotDelta = vec2(delta.x * ca - delta.y * sa, delta.x * sa + delta.y * ca);
