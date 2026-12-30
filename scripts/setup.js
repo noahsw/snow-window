@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const readline = require('node:readline');
-const { findFfmpeg } = require('../lib/tapo');
+const { findFfmpeg } = require('../lib/camera');
 const { detectProvider, maskKey } = require('../lib/secrets');
 
 const ROOT_DIR = path.join(__dirname, '..');
@@ -82,7 +82,7 @@ async function main() {
   console.log('  ────────────────────');
   console.log(`  Node.js : ${process.version}`);
   const ffmpeg = findFfmpeg();
-  console.log(`  ffmpeg  : ${ffmpeg ? ffmpeg : 'not found (run "npm run install-ffmpeg" to connect Tapo RTSP)'}`);
+  console.log(`  ffmpeg  : ${ffmpeg ? ffmpeg : 'not found (run "npm run install-ffmpeg" to connect an RTSP camera)'}`);
   console.log('');
   console.log('  You only need an AI key to generate ONE snowy twin photo of your yard.');
   console.log('  You can also skip this and paste a key once in the browser (RAM-only,');

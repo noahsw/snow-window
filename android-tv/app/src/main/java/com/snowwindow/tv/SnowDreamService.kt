@@ -8,12 +8,12 @@ import android.view.View
 /**
  * Native Android TV / Google TV Screensaver (DreamService).
  * Select "Snow Window" in Settings -> System -> Ambient Mode / Screen Saver
- * so your Sony UR2 or XR-55A80J quietly turns into a snowy window when idle.
+ * so the TV quietly turns into a snowy window when idle.
  */
 class SnowDreamService : DreamService() {
     private var glView: GLSurfaceView? = null
     private var renderer: SnowRenderer? = null
-    private var rtspPlayer: TapoRtspPlayer? = null
+    private var rtspPlayer: CameraPlayer? = null
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
@@ -31,7 +31,7 @@ class SnowDreamService : DreamService() {
             preserveEGLContextOnPause = true
         }
 
-        val player = TapoRtspPlayer(this) {}
+        val player = CameraPlayer(this) {}
         val snowRenderer = SnowRenderer(
             context = this,
             onSurfaceReady = { surface -> player.setSurface(surface) },
@@ -53,8 +53,8 @@ class SnowDreamService : DreamService() {
         rtspPlayer = player
         setContentView(view)
 
-        if (savedState.source == "tapo") {
-            vault.loadTapoConfig()?.takeIf { it.host.isNotBlank() }?.let { player.connect(it) }
+        if (savedState.source == "camera") {
+            vault.loadCamera()?.takeIf { it.host.isNotBlank() }?.let { player.connect(it) }
         }
     }
 

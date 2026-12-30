@@ -1,7 +1,7 @@
 {
   "name": "snow-window",
   "version": "1.4.0",
-  "description": "Real-time outdoor snow renderer and Sony TV projection studio for TP-Link Tapo 2K+ cameras",
+  "description": "Real-time outdoor snow renderer and Sony TV projection studio for any RTSP camera or photo",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",

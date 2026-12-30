@@ -610,9 +610,9 @@ export class SnowWindowEngine {
     this.webcamVideo = null;
     this.uploadVideo = null;
     this.uploadImage = null;
-    this.tapoVideo = null;
-    this.lastTapoBitmap = null;
-    this.pendingTapoBitmap = null;
+    this.cameraVideo = null;
+    this.lastCameraBitmap = null;
+    this.pendingCameraBitmap = null;
     this.demoLoaded = false;
 
     this.state = {
@@ -830,16 +830,16 @@ export class SnowWindowEngine {
     this.hasMask = true;
   }
 
-  setTapoVideoElement(videoElOrNull) {
-    this.tapoVideo = videoElOrNull;
+  setCameraVideoElement(videoElOrNull) {
+    this.cameraVideo = videoElOrNull;
     this.resetBackground();
   }
 
-  pushTapoBitmap(bitmap) {
-    if (this.pendingTapoBitmap) {
-      try { this.pendingTapoBitmap.close(); } catch {}
+  pushCameraBitmap(bitmap) {
+    if (this.pendingCameraBitmap) {
+      try { this.pendingCameraBitmap.close(); } catch {}
     }
-    this.pendingTapoBitmap = bitmap;
+    this.pendingCameraBitmap = bitmap;
   }
 
   setWebcamStream(stream) {
@@ -897,9 +897,9 @@ export class SnowWindowEngine {
   }
 
   _currentMediaElement() {
-    if (this.state.source === 'tapo') {
-      if (this.tapoVideo && this.tapoVideo.readyState >= 2) return this.tapoVideo;
-      if (this.lastTapoBitmap) return this.lastTapoBitmap;
+    if (this.state.source === 'camera') {
+      if (this.cameraVideo && this.cameraVideo.readyState >= 2) return this.cameraVideo;
+      if (this.lastCameraBitmap) return this.lastCameraBitmap;
     }
     if (this.state.source === 'webcam' && this.webcamVideo && this.webcamVideo.readyState >= 2) return this.webcamVideo;
     if (this.state.source === 'upload') {
@@ -1022,25 +1022,25 @@ export class SnowWindowEngine {
 
   _updateVideoTexture(t) {
     const src = this.state.source;
-    if (src === 'tapo') {
-      if (this.tapoVideo && this.tapoVideo.readyState >= 2) {
-        this.mediaWidth = this.tapoVideo.videoWidth || 1280;
-        this.mediaHeight = this.tapoVideo.videoHeight || 720;
-        this._uploadTextureSource(this.videoTex, this.tapoVideo);
+    if (src === 'camera') {
+      if (this.cameraVideo && this.cameraVideo.readyState >= 2) {
+        this.mediaWidth = this.cameraVideo.videoWidth || 1280;
+        this.mediaHeight = this.cameraVideo.videoHeight || 720;
+        this._uploadTextureSource(this.videoTex, this.cameraVideo);
         return true;
       }
-      if (this.pendingTapoBitmap) {
-        if (this.lastTapoBitmap) {
-          try { this.lastTapoBitmap.close(); } catch {}
+      if (this.pendingCameraBitmap) {
+        if (this.lastCameraBitmap) {
+          try { this.lastCameraBitmap.close(); } catch {}
         }
-        this.lastTapoBitmap = this.pendingTapoBitmap;
-        this.pendingTapoBitmap = null;
-        this.mediaWidth = this.lastTapoBitmap.width || 1280;
-        this.mediaHeight = this.lastTapoBitmap.height || 720;
-        this._uploadTextureSource(this.videoTex, this.lastTapoBitmap);
+        this.lastCameraBitmap = this.pendingCameraBitmap;
+        this.pendingCameraBitmap = null;
+        this.mediaWidth = this.lastCameraBitmap.width || 1280;
+        this.mediaHeight = this.lastCameraBitmap.height || 720;
+        this._uploadTextureSource(this.videoTex, this.lastCameraBitmap);
         return true;
       }
-      return Boolean(this.lastTapoBitmap);
+      return Boolean(this.lastCameraBitmap);
     }
 
     if (src === 'webcam' && this.webcamVideo && this.webcamVideo.readyState >= 2) {
@@ -1298,11 +1298,11 @@ export class SnowWindowEngine {
     if (this._raf) cancelAnimationFrame(this._raf);
     window.removeEventListener('resize', this._onResize);
     if (this.webcamVideo) this.webcamVideo.srcObject = null;
-    if (this.lastTapoBitmap) {
-      try { this.lastTapoBitmap.close(); } catch {}
+    if (this.lastCameraBitmap) {
+      try { this.lastCameraBitmap.close(); } catch {}
     }
-    if (this.pendingTapoBitmap) {
-      try { this.pendingTapoBitmap.close(); } catch {}
+    if (this.pendingCameraBitmap) {
+      try { this.pendingCameraBitmap.close(); } catch {}
     }
   }
 }

@@ -40,14 +40,15 @@ class SnowRenderer(
     private val onSurfaceReady: (Surface) -> Unit,
     private val onAmbientUpdate: ((Float, Float) -> Unit)? = null,
     private val onAlignmentChange: ((AlignmentTracker.Result, Int) -> Unit)? = null,
-    private val onVideoSizeRef: TapoRtspPlayer? = null,
+    private val onVideoSizeRef: CameraPlayer? = null,
 ) : GLSurfaceView.Renderer {
 
-    private val snowTwinDayFile get() = File(context.filesDir, "snow-twin.img")
-    private val snowTwinNightFile get() = File(context.filesDir, "snow-twin-night.img")
-    private val baseSnapFile get() = File(context.filesDir, "base-snapshot.img")
-    private val baseSnapNightFile get() = File(context.filesDir, "base-snapshot-night.img")
-    private val depthMapFile get() = File(context.filesDir, "depth-map.img")
+    private val sceneDir get() = SceneFiles.dir(context.filesDir, state.source)
+    private val snowTwinDayFile get() = File(sceneDir, "snow-twin.img")
+    private val snowTwinNightFile get() = File(sceneDir, "snow-twin-night.img")
+    private val baseSnapFile get() = File(sceneDir, "base-snapshot.img")
+    private val baseSnapNightFile get() = File(sceneDir, "base-snapshot-night.img")
+    private val depthMapFile get() = File(sceneDir, "depth-map.img")
 
     @Volatile private var state = SnowState()
     @Volatile private var gustTarget = 0f
@@ -182,7 +183,10 @@ class SnowRenderer(
     private var targetOffY = 0f
     private var lastAlignNs = 0L
     private var consecutiveNudged = 0
-    private var tapoFirstFrameSeen = false
+    private var cameraFrameSeen = false
+    private var photoTex = 0
+    private var photoReady = false
+    private val croppedStMatrix = FloatArray(16)
     private var lastBgUpdateNs = 0L
 
     // Pictures saved each hour while the camera works, shown when it does not
@@ -239,7 +243,7 @@ class SnowRenderer(
         if (srcChanged) {
             bgNeedsReset.set(true)
             sourceNeedsRedraw.set(true)
-            tapoFirstFrameSeen = false
+            cameraFrameSeen = false
             lastBgUpdateNs = 0L
             reloadTwinPending.set(true)
             targetOffX = 0f
@@ -362,6 +366,7 @@ class SnowRenderer(
         shownView = null
         lastViewCheckNs = 0L
 
+        photoTex = createRgbaTex(1, 1)
         demoClearTex = createRgbaTex(1, 1)
         baseSnapTex = createRgbaTex(1, 1)
         baseSnapNightTex = createRgbaTex(1, 1)
@@ -393,7 +398,7 @@ class SnowRenderer(
         lastNs = startNs
         lastAlignNs = startNs
         smoothGround = state.effective(System.currentTimeMillis()).effectiveGroundSnow()
-        tapoFirstFrameSeen = false
+        cameraFrameSeen = false
         lastBgUpdateNs = 0L
         bgNeedsReset.set(true)
     }
@@ -596,6 +601,24 @@ class SnowRenderer(
         return floatArrayOf(sx, sy, ox, oy)
     }
 
+    private fun showsDemo(st: SnowState) = st.source == "demo" || (st.source == "photo" && !photoReady)
+
+    /**
+     * Crops the camera picture to the window's shape on the way in, so that a square-ish or upright camera is never
+     * squashed, neither on screen nor in the picture sent for painting. Ordinary wide cameras pass through untouched.
+     */
+    private fun croppedToWindow(): FloatArray {
+        val w = (onVideoSizeRef?.videoWidth ?: srcW).toFloat()
+        val h = (onVideoSizeRef?.videoHeight ?: srcH).toFloat().coerceAtLeast(1f)
+        val ratio = (w / h) / (srcW.toFloat() / srcH)
+        if (abs(ratio - 1f) < 0.02f) return stMatrix
+        val sx = min(1f, 1f / ratio)
+        val sy = min(1f, ratio)
+        android.opengl.Matrix.translateM(croppedStMatrix, 0, stMatrix, 0, (1f - sx) / 2f, (1f - sy) / 2f, 0f)
+        android.opengl.Matrix.scaleM(croppedStMatrix, 0, sx, sy, 1f)
+        return croppedStMatrix
+    }
+
     override fun onDrawFrame(gl: GL10?) {
         val nowNs = System.nanoTime()
         val dt = ((nowNs - lastNs) / 1_000_000_000.0).toFloat().coerceIn(0.001f, 0.1f)
@@ -628,8 +651,8 @@ class SnowRenderer(
                 surfaceTexture?.updateTexImage()
                 surfaceTexture?.getTransformMatrix(stMatrix)
                 sourceDirty = true
-                if (st.source == "tapo" && (!tapoFirstFrameSeen || showingSavedView)) {
-                    tapoFirstFrameSeen = true
+                if (st.source == "camera" && (!cameraFrameSeen || showingSavedView)) {
+                    cameraFrameSeen = true
                     showingSavedView = false
                     bgNeedsReset.set(true)
                 }
@@ -649,7 +672,7 @@ class SnowRenderer(
             bakeStaticMaps()
         }
         // The camera delivers fewer frames than the TV draws, and the demo only has a slow cloud sweep
-        if (st.source != "tapo" && nowNs - lastSourceNs >= 66_000_000L) sourceDirty = true
+        if (showsDemo(st) && nowNs - lastSourceNs >= 66_000_000L) sourceDirty = true
 
         if (updateSavedView(st, nowNs)) sourceDirty = true
 
@@ -658,12 +681,15 @@ class SnowRenderer(
             lastSourceNs = nowNs
             if (showingSavedView) {
                 drawSavedView(nowNs)
-            } else if (st.source == "tapo") {
+            } else if (st.source == "camera") {
                 GLES30.glUseProgram(srcOesProg)
                 GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
                 GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oesTex)
                 GLES30.glUniform1i(loc(srcOesProg, "u_oes"), 0)
-                GLES30.glUniformMatrix4fv(loc(srcOesProg, "u_stMatrix"), 1, false, stMatrix, 0)
+                GLES30.glUniformMatrix4fv(loc(srcOesProg, "u_stMatrix"), 1, false, croppedToWindow(), 0)
+            } else if (!showsDemo(st)) {
+                GLES30.glUseProgram(blitProg)
+                bindTex(0, photoTex, blitProg, "u_tex")
             } else {
                 GLES30.glUseProgram(src2dProg)
                 bindTex(0, demoClearTex, src2dProg, "u_tex")
@@ -682,7 +708,7 @@ class SnowRenderer(
         }
 
         // Pass 2: Temporal background ping-pong FBO update (4 Hz cadence so GL_RGBA8 never stalls)
-        val hasRealSource = st.source != "tapo" || tapoFirstFrameSeen || showingSavedView
+        val hasRealSource = st.source != "camera" || cameraFrameSeen || showingSavedView
         val resetPending = bgNeedsReset.get()
         var bgChanged = false
         if (hasRealSource && (resetPending || nowNs - lastBgUpdateNs >= 250_000_000L)) {
@@ -757,9 +783,8 @@ class SnowRenderer(
         twinOffX += (targetOffX - twinOffX) * min(1f, dt * 2.0f)
         twinOffY += (targetOffY - twinOffY) * min(1f, dt * 2.0f)
 
-        val mediaW = if (st.source == "tapo") (onVideoSizeRef?.videoWidth ?: 1280).toFloat() else 1344f
-        val mediaH = if (st.source == "tapo") (onVideoSizeRef?.videoHeight ?: 720).toFloat() else 756f
-        val uvMap = computeCoverUv(mediaW, mediaH)
+        // Every source is already cropped to the shape of the source texture
+        val uvMap = computeCoverUv(srcW.toFloat(), srcH.toFloat())
 
         // Pass 3: The snowy scene changes only with the camera, the settings or slow fades, so it is kept in a
         // texture and redrawn when needed. Only the falling snow is drawn every frame.
@@ -834,8 +859,8 @@ class SnowRenderer(
      * Returns true when the source has to be redrawn.
      */
     private fun updateSavedView(st: SnowState, nowNs: Long): Boolean {
-        val cameraSilent = !tapoFirstFrameSeen || nowNs - lastCameraFrameNs > CAMERA_SILENT_NS
-        if (st.source != "tapo" || !cameraSilent) {
+        val cameraSilent = !cameraFrameSeen || nowNs - lastCameraFrameNs > CAMERA_SILENT_NS
+        if (st.source != "camera" || !cameraSilent) {
             showingSavedView = false
             shownView = null
             return false
@@ -860,7 +885,7 @@ class SnowRenderer(
             if (!started) savedViewBusy.set(false)
         }
         loadedView.getAndSet(null)?.let { (view, bmp) ->
-            if (showingSavedView || tapoFirstFrameSeen) {
+            if (showingSavedView || cameraFrameSeen) {
                 // The slow average of the camera has no passing cars or people in it, unlike its last frame
                 GLES30.glUseProgram(blitProg)
                 bindTex(0, if (showingSavedView) sourceTex else steadyTex[steadyIdx], blitProg, "u_tex")
@@ -900,7 +925,7 @@ class SnowRenderer(
 
     /** Saves this hour's picture from the slow average, so nobody walking past is frozen into it. */
     private fun saveViewIfDue(st: SnowState, nowNs: Long) {
-        if (st.source != "tapo" || !tapoFirstFrameSeen || showingSavedView) return
+        if (st.source != "camera" || !cameraFrameSeen || showingSavedView) return
         if (nowNs - lastCameraFrameNs > 2_000_000_000L || nowNs - steadySinceNs < STEADY_READY_NS) return
         if (nowNs - lastViewCheckNs < 30_000_000_000L) return
         lastViewCheckNs = nowNs
@@ -925,7 +950,8 @@ class SnowRenderer(
 
     private fun renderScene(st: SnowState, uvMap: FloatArray) {
         GLES30.glUseProgram(compProg)
-        bindTex(0, sourceTex, compProg, "u_video")
+        // Nothing moves in a photo, so it can be shown at its full detail
+        bindTex(0, if (st.source == "photo" && photoReady) photoTex else sourceTex, compProg, "u_video")
         bindTex(1, maskTex, compProg, "u_motion")
         bindTex(2, snowTwinTex, compProg, "u_snowTwin")
         bindTex(3, snowTwinNightTex, compProg, "u_snowTwinNight")
@@ -974,7 +1000,7 @@ class SnowRenderer(
             latestAmbientLuma = ambientEstimate
 
             val edges = baseEdges
-            if (st.source == "tapo" && hasTwin && edges != null && ambientEstimate >= 0.20f) {
+            if (st.source == "camera" && hasTwin && edges != null && ambientEstimate >= 0.20f) {
                 val liveEdges = AlignmentTracker.computeEdgeMap(alignBytes, alignW, alignH)
                 val res = AlignmentTracker.estimateShiftAndScore(liveEdges, edges, alignW, alignH, 3)
                 if (res.status == "nudged") {
@@ -1071,7 +1097,13 @@ class SnowRenderer(
 
     private fun loadTwinOrDemoTextures() {
         staticMapsDirty = true
-        if (state.source == "demo") {
+        val isPhoto = state.source == "photo"
+        photoReady = isPhoto && loadFileTexture(photoTex, SceneFiles.photo(context.filesDir))
+        if (isPhoto) {
+            bgNeedsReset.set(true)
+            sourceNeedsRedraw.set(true)
+        }
+        if (state.source == "demo" || (isPhoto && !photoReady)) {
             hasCustomDay = false
             hasCustomNight = false
             hasBaseNight = false

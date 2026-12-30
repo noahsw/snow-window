@@ -1,6 +1,7 @@
 package com.snowwindow.tv
 
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.util.Base64
 import org.json.JSONObject
 import java.io.BufferedInputStream
@@ -15,7 +16,7 @@ import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.Executors
 
 /**
- * Embedded HTTP + Server-Sent Events (SSE) server running directly on the Sony TV.
+ * Embedded HTTP + Server-Sent Events (SSE) server running directly on the TV.
  * Uses constant-time PIN verification + per-IP rate limiting (PinGuard) and pushes real-time updates.
  */
 class TvWebServer(
@@ -29,8 +30,10 @@ class TvWebServer(
         fun updateState(patch: JSONObject): SnowState
         fun triggerGust()
         fun getCameraStatus(): JSONObject
-        fun connectTapo(config: TapoConfig): JSONObject
-        fun disconnectTapo(): JSONObject
+        fun connectCamera(config: CameraConfig): JSONObject
+        fun disconnectCamera(): JSONObject
+        /** Shows a new photo, or the saved one when [jpeg] is null. False while a snowy picture is being made. */
+        fun showPhoto(jpeg: ByteArray?): Boolean
         fun captureSnapshotJpeg(): ByteArray?
         fun getAmbientLuma(): Float
         fun getRenderStatus(): JSONObject
@@ -49,10 +52,12 @@ class TvWebServer(
             "image/jpeg"
         }
 
+    private fun sceneDir(): File = SceneFiles.dir(context.filesDir, callbacks.getState().source)
+
     fun buildTwinStatusJson(): JSONObject {
-        val dayFile = File(context.filesDir, "snow-twin.img")
-        val nightFile = File(context.filesDir, "snow-twin-night.img")
-        val depthFile = File(context.filesDir, "depth-map.img")
+        val dayFile = File(sceneDir(), "snow-twin.img")
+        val nightFile = File(sceneDir(), "snow-twin-night.img")
+        val depthFile = File(sceneDir(), "depth-map.img")
         val luma = callbacks.getAmbientLuma()
         val st = callbacks.getState()
         val renderStatus = callbacks.getRenderStatus()
@@ -277,24 +282,26 @@ class TvWebServer(
                 path == "/api/camera/status" && method == "GET" -> sendJson(200, callbacks.getCameraStatus())
                 path == "/api/camera/connect" && method == "POST" -> {
                     val body = JSONObject(String(bodyBytes, Charsets.UTF_8))
-                    val saved = vault.loadTapoConfig()
-                    val host = body.optString("host", "").trim()
-                    val username = body.optString("username", "").trim()
-                    val cfg = TapoConfig(
-                        host = host,
-                        port = body.optInt("port", 554),
-                        username = username,
-                        // The page never sees the saved password, so an empty box means "keep it"
-                        password = body.optString("password", "").ifEmpty {
-                            saved?.takeIf { it.host == host && it.username == username }?.password.orEmpty()
-                        },
-                        stream = if (body.optString("stream") == "stream2") "stream2" else "stream1",
-                        autoFallbackSubstream = body.optBoolean("autoFallbackSubstream", true),
-                    )
-                    vault.saveTapoConfig(cfg)
-                    sendJson(200, callbacks.connectTapo(cfg))
+                    try {
+                        sendJson(200, callbacks.connectCamera(cameraFrom(body, vault.loadCamera())))
+                    } catch (e: CameraConfig.Problem) {
+                        sendJson(400, JSONObject().put("error", e.message))
+                    }
                 }
-                path == "/api/camera/disconnect" && method == "POST" -> sendJson(200, callbacks.disconnectTapo())
+                path == "/api/camera/disconnect" && method == "POST" -> sendJson(200, callbacks.disconnectCamera())
+                path == "/api/photo" && method == "POST" -> {
+                    // An empty request brings back the photo from last time
+                    if (bodyBytes.isEmpty() && !SceneFiles.photo(context.filesDir).exists()) {
+                        return sendJson(400, JSONObject().put("error", "Choose a photo first."))
+                    }
+                    if (bodyBytes.isNotEmpty() && (bodyBytes.size < contentLen || !isWidePicture(bodyBytes))) {
+                        return sendJson(400, JSONObject().put("error", "The TV couldn't open that photo. Try another one."))
+                    }
+                    if (!callbacks.showPhoto(bodyBytes.takeIf { it.isNotEmpty() })) {
+                        return sendJson(409, JSONObject().put("error", "A snowy picture is being made. Give it a minute."))
+                    }
+                    sendJson(200, callbacks.getPublicState())
+                }
                 path == "/api/snapshot.jpg" && method == "GET" -> {
                     val jpg = callbacks.captureSnapshotJpeg()
                     if (jpg != null) send(200, "OK", "image/jpeg", jpg)
@@ -319,7 +326,7 @@ class TvWebServer(
                 path == "/api/twin/status" && method == "GET" -> sendJson(200, buildTwinStatusJson())
                 path == "/api/twin/snow" && method == "GET" -> {
                     val reqSlot = if (query["slot"] == "night") "night" else "day"
-                    val f = File(context.filesDir, if (reqSlot == "night") "snow-twin-night.img" else "snow-twin.img")
+                    val f = File(sceneDir(), if (reqSlot == "night") "snow-twin-night.img" else "snow-twin.img")
                     if (query["demo"] == "1") {
                         val bytes = context.assets.open(if (reqSlot == "night") "demo-snow-night.jpg" else "demo-snow.jpg").use { it.readBytes() }
                         send(200, "OK", "image/jpeg", bytes)
@@ -332,7 +339,7 @@ class TvWebServer(
                 }
                 path == "/api/twin/base" && method == "GET" -> {
                     val reqSlot = if (query["slot"] == "night") "night" else "day"
-                    val f = File(context.filesDir, if (reqSlot == "night") "base-snapshot-night.img" else "base-snapshot.img")
+                    val f = File(sceneDir(), if (reqSlot == "night") "base-snapshot-night.img" else "base-snapshot.img")
                     if (f.exists()) {
                         val bytes = f.readBytes()
                         send(200, "OK", sniffImageMime(bytes), bytes)
@@ -380,11 +387,11 @@ class TvWebServer(
                         preferredProvider = resolved.first,
                     )
                     if (slot == "night") {
-                        File(context.filesDir, "base-snapshot-night.img").writeBytes(snap)
-                        File(context.filesDir, "snow-twin-night.img").writeBytes(result.bytes)
+                        File(sceneDir(), "base-snapshot-night.img").writeBytes(snap)
+                        File(sceneDir(), "snow-twin-night.img").writeBytes(result.bytes)
                     } else {
-                        File(context.filesDir, "base-snapshot.img").writeBytes(snap)
-                        File(context.filesDir, "snow-twin.img").writeBytes(result.bytes)
+                        File(sceneDir(), "base-snapshot.img").writeBytes(snap)
+                        File(sceneDir(), "snow-twin.img").writeBytes(result.bytes)
                     }
                     callbacks.onTwinUpdated(slot)
                     broadcastEvent("twin", buildTwinStatusJson())
@@ -412,14 +419,14 @@ class TvWebServer(
                     }
                     if (slot == "night") {
                         callbacks.captureSnapshotJpeg()?.let {
-                            File(context.filesDir, "base-snapshot-night.img").writeBytes(it)
+                            File(sceneDir(), "base-snapshot-night.img").writeBytes(it)
                         }
-                        File(context.filesDir, "snow-twin-night.img").writeBytes(snowBytes)
+                        File(sceneDir(), "snow-twin-night.img").writeBytes(snowBytes)
                     } else {
                         callbacks.captureSnapshotJpeg()?.let {
-                            File(context.filesDir, "base-snapshot.img").writeBytes(it)
+                            File(sceneDir(), "base-snapshot.img").writeBytes(it)
                         }
-                        File(context.filesDir, "snow-twin.img").writeBytes(snowBytes)
+                        File(sceneDir(), "snow-twin.img").writeBytes(snowBytes)
                     }
                     callbacks.onTwinUpdated(slot)
                     broadcastEvent("twin", buildTwinStatusJson())
@@ -428,19 +435,19 @@ class TvWebServer(
                 path == "/api/twin" && method == "DELETE" -> {
                     val slotParam = query["slot"] ?: "all"
                     if (slotParam == "day" || slotParam == "all") {
-                        File(context.filesDir, "snow-twin.img").delete()
-                        File(context.filesDir, "base-snapshot.img").delete()
+                        File(sceneDir(), "snow-twin.img").delete()
+                        File(sceneDir(), "base-snapshot.img").delete()
                     }
                     if (slotParam == "night" || slotParam == "all") {
-                        File(context.filesDir, "snow-twin-night.img").delete()
-                        File(context.filesDir, "base-snapshot-night.img").delete()
+                        File(sceneDir(), "snow-twin-night.img").delete()
+                        File(sceneDir(), "base-snapshot-night.img").delete()
                     }
                     callbacks.onTwinUpdated(slotParam)
                     broadcastEvent("twin", buildTwinStatusJson())
                     sendJson(200, JSONObject().put("ok", true).put("twinStatus", buildTwinStatusJson()))
                 }
                 path == "/api/depth" && method == "GET" -> {
-                    val f = File(context.filesDir, "depth-map.img")
+                    val f = File(sceneDir(), "depth-map.img")
                     if (f.exists()) {
                         val bytes = f.readBytes()
                         send(200, "OK", sniffImageMime(bytes), bytes)
@@ -464,8 +471,8 @@ class TvWebServer(
 
                     // In near-total darkness (< 0.12), fall back to an existing Snow Twin; Starlight night cams keep the live frame (dark sky, no AI clouds)
                     val srcBytes: ByteArray = if (callbacks.getAmbientLuma() < 0.12f) {
-                        val dayFile = File(context.filesDir, "snow-twin.img")
-                        val nightFile = File(context.filesDir, "snow-twin-night.img")
+                        val dayFile = File(sceneDir(), "snow-twin.img")
+                        val nightFile = File(sceneDir(), "snow-twin-night.img")
                         when {
                             dayFile.exists() -> dayFile.readBytes()
                             nightFile.exists() -> nightFile.readBytes()
@@ -483,7 +490,7 @@ class TvWebServer(
                         apiKey = resolved.second,
                         preferredProvider = resolved.first,
                     )
-                    File(context.filesDir, "depth-map.img").writeBytes(result.bytes)
+                    File(sceneDir(), "depth-map.img").writeBytes(result.bytes)
                     callbacks.updateState(JSONObject().put("depthOcclusion", true))
                     callbacks.onDepthUpdated()
                     val twinStatus = buildTwinStatusJson()
@@ -499,7 +506,7 @@ class TvWebServer(
                     )
                 }
                 path == "/api/depth" && method == "DELETE" -> {
-                    File(context.filesDir, "depth-map.img").delete()
+                    File(sceneDir(), "depth-map.img").delete()
                     callbacks.onDepthUpdated()
                     val twinStatus = buildTwinStatusJson()
                     broadcastEvent("twin", twinStatus)
@@ -522,6 +529,13 @@ class TvWebServer(
                 try { socket.close() } catch (_: Exception) {}
             }
         }
+    }
+
+    /** The phone crops photos to the window's shape before sending them. */
+    private fun isWidePicture(bytes: ByteArray): Boolean {
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
+        return o.outMimeType == "image/jpeg" && o.outHeight > 0 && kotlin.math.abs(o.outWidth.toFloat() / o.outHeight - 16f / 9f) < 0.05f
     }
 
     private fun readAsciiLine(input: BufferedInputStream): String? {
@@ -551,4 +565,39 @@ class TvWebServer(
             val eq = part.indexOf('=')
             if (eq <= 0) null else part.substring(0, eq) to part.substring(eq + 1)
         }.toMap()
+
+    companion object {
+        /**
+         * Turns what the phone sent into a camera that can be opened, or throws [CameraConfig.Problem]. It asks the
+         * camera first when only the address is known, so a typing mistake never replaces a camera that works.
+         */
+        fun cameraFrom(body: JSONObject, saved: CameraConfig?, finder: CameraFinder = CameraFinder()): CameraConfig {
+            val low = body.optBoolean("lowQuality", false)
+            val fallback = body.optBoolean("autoFallback", true)
+            if (body.optBoolean("reconnect", false)) {
+                val camera = saved ?: throw CameraConfig.Problem("No camera is saved on this TV yet.")
+                return camera.copy(
+                    lowQuality = if (body.has("lowQuality")) low else camera.lowQuality,
+                    autoFallback = if (body.has("autoFallback")) fallback else camera.autoFallback,
+                )
+            }
+            val typed = CameraConfig.parse(body.optString("address"))
+            val username = typed.username ?: body.optString("username").trim()
+            val sameCamera = saved?.takeIf { it.host.equals(typed.host, ignoreCase = true) && (typed.port == null || it.port == typed.port) }
+            val config = CameraConfig(
+                host = typed.host,
+                port = typed.port ?: sameCamera?.port ?: CameraConfig.DEFAULT_PORT,
+                username = username,
+                // The page never sees the saved password, so an empty box means "keep it"
+                password = typed.password.orEmpty().ifEmpty { body.optString("password") }.ifEmpty {
+                    sameCamera?.takeIf { it.username == username }?.password.orEmpty()
+                },
+                path = typed.path ?: CameraConfig.DEFAULT_PATH,
+                lowQuality = low,
+                autoFallback = fallback,
+            )
+            CameraConfig.validate(config)?.let { throw CameraConfig.Problem(it) }
+            return if (typed.path != null) config else finder.find(config, typed.port ?: sameCamera?.port, sameCamera?.path)
+        }
+    }
 }

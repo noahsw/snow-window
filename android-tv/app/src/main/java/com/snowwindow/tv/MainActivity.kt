@@ -33,7 +33,7 @@ class MainActivity : Activity() {
     private lateinit var pinGuard: PinGuard
     private lateinit var glView: GLSurfaceView
     private lateinit var renderer: SnowRenderer
-    private lateinit var rtspPlayer: TapoRtspPlayer
+    private lateinit var rtspPlayer: CameraPlayer
     private lateinit var audioSynth: WinterAudioSynth
     private lateinit var webServer: TvWebServer
 
@@ -74,8 +74,8 @@ class MainActivity : Activity() {
             preserveEGLContextOnPause = true
         }
 
-        rtspPlayer = TapoRtspPlayer(this) { statusJson ->
-            if (::webServer.isInitialized) webServer.broadcastEvent("camera", withSavedViews(statusJson))
+        rtspPlayer = CameraPlayer(this) { statusJson ->
+            if (::webServer.isInitialized) webServer.broadcastEvent("camera", withSaved(statusJson))
             onCameraStatus(statusJson.optString("status"))
         }
 
@@ -161,22 +161,35 @@ class MainActivity : Activity() {
                     renderer.triggerGust(0.95f, dir)
                     showToast("Wind gust")
                 }
-                override fun getCameraStatus(): JSONObject = withSavedViews(rtspPlayer.getStatusJson())
-                override fun connectTapo(config: TapoConfig): JSONObject {
+                override fun getCameraStatus(): JSONObject = withSaved(rtspPlayer.getStatusJson())
+                override fun connectCamera(config: CameraConfig): JSONObject {
                     uiHandler.post { announceCamera = true }
-                    val previousHost = rtspPlayer.getStatusJson().optString("host")
-                    if (previousHost.isNotEmpty() && previousHost != config.host) renderer.clearSavedViews()
+                    val previous = vault.loadCamera()?.viewId()
+                    if (!previous.isNullOrEmpty() && previous != config.viewId()) renderer.clearSavedViews()
+                    vault.saveCamera(config)
                     rtspPlayer.connect(config)
-                    applyState(state.copy(source = "tapo"), announce = false)
-                    return rtspPlayer.getStatusJson()
+                    applyState(state.copy(source = "camera"), announce = false)
+                    return getCameraStatus()
                 }
-                override fun disconnectTapo(): JSONObject {
+                override fun disconnectCamera(): JSONObject {
                     rtspPlayer.disconnect()
                     applyState(state.copy(source = "demo"), announce = false)
                     showToast("Showing the demo yard")
-                    return rtspPlayer.getStatusJson()
+                    return getCameraStatus()
                 }
-                override fun captureSnapshotJpeg(): ByteArray? = renderer.captureSnapshotJpeg(glView)
+                override fun showPhoto(jpeg: ByteArray?): Boolean {
+                    if (snowMaker.busy.get()) return false
+                    if (jpeg != null) SceneFiles.replacePhoto(filesDir, jpeg)
+                    rtspPlayer.disconnect()
+                    photoSinceMs = SystemClock.elapsedRealtime()
+                    renderer.requestTwinReload()
+                    applyState(state.copy(source = "photo"), announce = false)
+                    webServer.broadcastEvent("twin", webServer.buildTwinStatusJson())
+                    webServer.broadcastEvent("camera", getCameraStatus())
+                    showToast("Showing your photo")
+                    return true
+                }
+                override fun captureSnapshotJpeg(): ByteArray? = captureView()
                 override fun getAmbientLuma(): Float = renderer.latestAmbientLuma
                 override fun getRenderStatus(): JSONObject = JSONObject()
                     .put("rendererHasTwin", renderer.hasLoadedTwin)
@@ -198,20 +211,23 @@ class MainActivity : Activity() {
                 }
             },
         )
-        snowMaker = SnowMaker(filesDir, snowWork)
+        snowMaker = SnowMaker(snowWork)
         webServer.start()
         refreshQrUi(pairingPin)
         // Once set up, the window opens on the yard and nothing else
         if (!state.setupDone) showQr(autoHideMs = 0L)
 
         // Someone who chose the demo yard keeps it, even with a camera saved
-        if (state.source == "tapo") {
-            vault.loadTapoConfig()?.takeIf { it.host.isNotBlank() }?.let { rtspPlayer.connect(it) }
+        if (state.source == "photo" && !SceneFiles.photo(filesDir).exists()) applyState(state.copy(source = "demo"), announce = false)
+        photoSinceMs = SystemClock.elapsedRealtime()
+        if (state.source == "camera") {
+            vault.loadCamera()?.takeIf { it.host.isNotBlank() }?.let { rtspPlayer.connect(it) }
         }
 
         autoCaptureExecutor.scheduleWithFixedDelay({ checkAutoCapture() }, 60L, 60L, TimeUnit.SECONDS)
     }
 
+    @Volatile private var photoSinceMs = 0L
     private var announceCamera = false
     private var cameraTrouble = false
     private val cameraTroubleTask = Runnable { showToast(rtspPlayer.getStatusJson().optString("message"), 8_000L) }
@@ -235,9 +251,13 @@ class MainActivity : Activity() {
     }
 
     private val snowWork = object : SnowMaker.Work {
-        override fun cameraLiveMs(): Long? =
-            if (state.source == "tapo" && rtspPlayer.status == "live") SystemClock.elapsedRealtime() - rtspPlayer.liveSinceMs else null
-        override fun captureFrame(): ByteArray? = renderer.captureSnapshotJpeg(glView)
+        override fun dir(): File = SceneFiles.dir(filesDir, state.source)
+        override fun viewReadyMs(): Long? = when {
+            state.source == "photo" -> SystemClock.elapsedRealtime() - photoSinceMs
+            state.source == "camera" && rtspPlayer.status == "live" -> SystemClock.elapsedRealtime() - rtspPlayer.liveSinceMs
+            else -> null
+        }
+        override fun captureFrame(): ByteArray? = captureView()
         override fun slotNow(): String = AutoCapturePolicy.resolveSlot("auto", renderer.latestAmbientLuma)
         override fun isVeryDark(): Boolean = renderer.latestAmbientLuma < 0.12f
         override fun makeSnowy(frame: ByteArray, slot: String, key: Pair<String, String>): ByteArray =
@@ -247,12 +267,14 @@ class MainActivity : Activity() {
         override fun onProgress(status: JSONObject) = webServer.broadcastEvent("make", status)
         override fun onPicture(slot: String, key: Pair<String, String>, keepKey: Boolean) {
             if (keepKey) vault.saveApiKey(key.first, key.second)
-            // Saved pictures of the old view would not line up with the new snow
-            renderer.clearSavedViews()
+            // Saved camera pictures of the old view would not line up with the new snow
+            val camera = state.source == "camera"
+            if (camera) renderer.clearSavedViews()
             renderer.requestTwinReload()
             uiHandler.post {
                 applyState(
-                    state.copy(engineMode = "twin", nightMode = "auto", autoCaptureTwins = keepKey, autoCaptureCount = 0)
+                    (if (camera) state.copy(autoCaptureTwins = keepKey, autoCaptureCount = 0) else state)
+                        .copy(engineMode = "twin", nightMode = "auto")
                         .finishSetup(),
                     announce = false,
                 )
@@ -265,7 +287,14 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun withSavedViews(camera: JSONObject): JSONObject = camera
+    /** The photo itself has more detail than the copy the renderer works with. */
+    private fun captureView(): ByteArray? =
+        if (state.source == "photo") SceneFiles.photo(filesDir).takeIf { it.exists() }?.readBytes()
+        else renderer.captureSnapshotJpeg(glView)
+
+    private fun withSaved(camera: JSONObject): JSONObject = camera
+        .put("hasSavedCamera", vault.loadCamera() != null)
+        .put("hasSavedPhoto", SceneFiles.photo(filesDir).exists())
         .put("showingSavedView", renderer.showingSavedView)
         .put("savedViewCount", renderer.savedViewCount())
 
@@ -276,7 +305,7 @@ class MainActivity : Activity() {
         val hasNight = File(filesDir, "snow-twin-night.img").exists()
         val decision = AutoCapturePolicy.evaluate(
             enabled = st.autoCaptureTwins,
-            isLiveTapo = st.source == "tapo" && rtspPlayer.status == "live",
+            cameraLive = st.source == "camera" && rtspPlayer.status == "live",
             hasApiKey = resolvedKey != null,
             hasDayTwin = hasDay,
             hasNightTwin = hasNight,
@@ -334,11 +363,16 @@ class MainActivity : Activity() {
 
     private fun applyState(next: SnowState, announce: Boolean) {
         if (next.setupDone && !state.setupDone) uiHandler.post(hideQrTask)
+        val viewChanged = next.source != state.source
         state = next
         vault.saveState(next)
         renderer.updateState(next)
         audioSynth.update(next.audioEnabled, next.wind, next.windVolume, next.fireplaceVolume, renderer.currentGust())
-        if (::webServer.isInitialized) webServer.broadcastEvent("state", publicStateJson())
+        if (::webServer.isInitialized) {
+            webServer.broadcastEvent("state", publicStateJson())
+            // Each view has its own snowy pictures
+            if (viewChanged) webServer.broadcastEvent("twin", webServer.buildTwinStatusJson())
+        }
         if (announce) {
             val label = SnowPresets.byId(next.preset)?.label ?: next.preset
             showToast(if (next.evening && next.setupDone) "$label for now" else label)

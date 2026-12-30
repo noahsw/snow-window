@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Snow Window — Live Outdoor Snow Studio</title>
-  <meta name="description" content="Turn your TP-Link Tapo 2K+ camera into a live snow-covered window projected onto your Sony TV." />
+  <meta name="description" content="Turn your outdoor camera or a photo into a live snow-covered window projected onto your Sony TV." />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230D1117'/%3E%3Cpath d='M16 5v22M5 16h22M8.2 8.2l15.6 15.6M23.8 8.2L8.2 23.8' stroke='%23F3F6FA' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/css/studio.css" />
 </head>
@@ -205,25 +205,25 @@
           <div class="section-label">Video Source</div>
           <div class="segmented cols-4" id="sourceSeg">
             <button class="seg-btn is-active" data-src="demo" type="button">Demo</button>
-            <button class="seg-btn" data-src="tapo" type="button">Tapo</button>
+            <button class="seg-btn" data-src="camera" type="button">Camera</button>
             <button class="seg-btn" data-src="webcam" type="button">Webcam</button>
             <button class="seg-btn" data-src="upload" type="button">File</button>
           </div>
         </div>
 
-        <!-- Tapo RTSP Config -->
-        <div class="section" id="tapoPanel">
-          <div class="section-label">TP-Link Tapo 2K+ RTSP Bridge</div>
+        <!-- Camera (RTSP) -->
+        <div class="section" id="cameraPanel">
+          <div class="section-label">Camera (RTSP)</div>
           <div class="callout" id="ffmpegCallout">Checking ffmpeg bridge…</div>
 
           <div class="field-grid">
             <div class="field">
-              <label for="tapoHost">Camera Local IP</label>
-              <input class="text-input" id="tapoHost" type="text" placeholder="192.168.1.120" />
+              <label for="cameraHost">Camera address</label>
+              <input class="text-input" id="cameraHost" type="text" placeholder="192.168.1.120 or rtsp://…" />
             </div>
             <div class="field">
-              <label for="tapoStream">Quality</label>
-              <select class="select-input" id="tapoStream">
+              <label for="cameraStream">Quality</label>
+              <select class="select-input" id="cameraStream">
                 <option value="stream1">2K+ Main (stream1)</option>
                 <option value="stream2">Smooth Sub (stream2)</option>
               </select>
@@ -232,29 +232,29 @@
 
           <div class="field-grid">
             <div class="field">
-              <label for="tapoUser">Camera Account User</label>
-              <input class="text-input" id="tapoUser" type="text" placeholder="tapo_snow" autocomplete="off" />
+              <label for="cameraUser">Camera Account User</label>
+              <input class="text-input" id="cameraUser" type="text" autocomplete="off" />
             </div>
             <div class="field">
-              <label for="tapoPass">Password</label>
-              <input class="text-input" id="tapoPass" type="password" placeholder="••••••••" autocomplete="off" />
+              <label for="cameraPass">Password</label>
+              <input class="text-input" id="cameraPass" type="password" placeholder="••••••••" autocomplete="off" />
             </div>
           </div>
 
           <div class="field-grid">
             <div class="field">
-              <label for="tapoPort">RTSP Port</label>
-              <input class="text-input" id="tapoPort" type="number" value="554" />
+              <label for="cameraPort">RTSP Port</label>
+              <input class="text-input" id="cameraPort" type="number" value="554" />
             </div>
             <div class="field">
-              <label for="tapoFps">Frame Rate (MJPEG)</label>
-              <input class="text-input" id="tapoFps" type="number" min="5" max="30" value="24" />
+              <label for="cameraFps">Frame Rate (MJPEG)</label>
+              <input class="text-input" id="cameraFps" type="number" min="5" max="30" value="24" />
             </div>
           </div>
 
           <div class="field">
-            <label for="tapoTransport">Stream Mode</label>
-            <select class="select-input" id="tapoTransport">
+            <label for="cameraTransport">Stream Mode</label>
+            <select class="select-input" id="cameraTransport">
               <option value="fmp4">H.264 Zero-CPU Passthrough (MSE)</option>
               <option value="mjpeg">MJPEG Compatibility</option>
             </select>
@@ -262,22 +262,20 @@
           <div class="switch-row">
             <span class="helper-text" style="color:var(--ink);">Auto-fallback to stream2 if dual TVs compete</span>
             <label class="switch">
-              <input id="tapoAutoFallback" type="checkbox" checked />
+              <input id="cameraAutoFallback" type="checkbox" checked />
               <span class="switch-track"></span>
             </label>
           </div>
 
           <div class="btn-row">
-            <button class="btn btn-primary" id="tapoConnectBtn" type="button">Connect Tapo</button>
-            <button class="btn" id="tapoDisconnectBtn" type="button">Disconnect</button>
+            <button class="btn btn-primary" id="cameraConnectBtn" type="button">Connect camera</button>
+            <button class="btn" id="cameraDisconnectBtn" type="button">Disconnect</button>
           </div>
-          <div class="callout" id="tapoStatusBox">Disconnected — using Demo Backyard until connected.</div>
+          <div class="callout" id="cameraStatusBox">Disconnected — using Demo Backyard until connected.</div>
 
           <div class="callout">
-            <strong>3-step Tapo Camera Account setup:</strong><br />
-            1. Open Tapo app → select camera → Settings (gear).<br />
-            2. <strong>Advanced Settings → Camera Account</strong> → create username/password (separate from your TP-Link cloud login).<br />
-            3. Copy the IP under <strong>Device Info</strong>. Wired Tapo cameras support RTSP reliably; battery models don’t expose continuous RTSP.
+            <strong>Any RTSP camera works.</strong> For a Tapo, type its address. The user name and password are the ones you make under <strong>Advanced Settings → Camera Account</strong> in the Tapo app.<br />
+            For other makes, look for “RTSP” in the camera's app or manual and paste the whole address, which starts with <code>rtsp://</code>. Most battery cameras don't offer one.
           </div>
         </div>
 

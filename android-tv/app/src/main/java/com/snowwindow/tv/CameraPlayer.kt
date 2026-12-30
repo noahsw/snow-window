@@ -21,17 +21,17 @@ import org.json.JSONObject
 
 /**
  * Hardware-accelerated RTSP over TCP player using Media3 ExoPlayer.
- * Supports automatic stream1 -> stream2 fallback when dual Sony TVs share one Tapo C120.
+ * Falls back to the camera's smaller video when the full one keeps failing, as when two TVs share one camera.
  */
 @OptIn(UnstableApi::class)
-class TapoRtspPlayer(
+class CameraPlayer(
     private val context: Context,
     private val onStatusChange: (JSONObject) -> Unit,
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var player: ExoPlayer? = null
     private var surface: Surface? = null
-    @Volatile private var currentConfig: TapoConfig? = null
+    @Volatile private var currentConfig: CameraConfig? = null
     @Volatile private var shouldRun = false
     @Volatile private var reconnectAttempt = 0
     @Volatile private var fallbackActive = false
@@ -56,8 +56,8 @@ class TapoRtspPlayer(
         }
     }
 
-    fun connect(config: TapoConfig) {
-        val validationError = validateCredentials(config)
+    fun connect(config: CameraConfig) {
+        val validationError = CameraConfig.validate(config)
         if (validationError != null) {
             currentConfig = config
             shouldRun = false
@@ -65,7 +65,7 @@ class TapoRtspPlayer(
             fallbackActive = false
             status = "error"
             lastError = validationError
-            Log.w(TAG, "Tapo config rejected: $validationError")
+            Log.w(TAG, "Camera details rejected: $validationError")
             mainHandler.post {
                 disconnectInternal(keepConfig = false)
                 status = "error"
@@ -110,19 +110,20 @@ class TapoRtspPlayer(
     }
 
     fun getStatusJson(): JSONObject {
-        val activeStream = if (fallbackActive) "stream2" else (currentConfig?.stream ?: "stream1")
+        val cfg = currentConfig
         return JSONObject().apply {
             put("status", status)
             put("connected", status == "live")
-            put("host", currentConfig?.host ?: "")
-            put("port", currentConfig?.port ?: 554)
-            put("username", currentConfig?.username ?: "")
-            put("stream", activeStream)
-            put("requestedStream", currentConfig?.stream ?: "stream1")
-            put("autoFallbackSubstream", currentConfig?.autoFallbackSubstream ?: true)
+            put("host", cfg?.host ?: "")
+            put("port", cfg?.port ?: CameraConfig.DEFAULT_PORT)
+            put("username", cfg?.username ?: "")
+            put("viewId", cfg?.viewId() ?: "")
+            put("lowQuality", cfg?.lowQuality ?: false)
+            put("hasLowQuality", cfg?.lowPath != null)
+            put("autoFallback", cfg?.autoFallback ?: true)
             put("fallbackActive", fallbackActive)
             put("reconnectAttempt", reconnectAttempt)
-            put("redactedUrl", currentConfig?.redactedUrl(activeStream) ?: "")
+            put("redactedUrl", cfg?.redactedUrl(fallbackActive || cfg.lowQuality) ?: "")
             put("videoWidth", videoWidth)
             put("videoHeight", videoHeight)
             put("lastError", SecretUtils.scrubSecrets(lastError))
@@ -152,9 +153,9 @@ class TapoRtspPlayer(
         val cfg = currentConfig ?: return
         if (!shouldRun) return
 
-        val activeStream = if (fallbackActive) "stream2" else cfg.stream
+        val low = fallbackActive || cfg.lowQuality
         status = if (reconnectAttempt > 0) "reconnecting" else "connecting"
-        Log.i(TAG, "Connecting RTSP (${cfg.redactedUrl(activeStream)}, attempt=$reconnectAttempt)")
+        Log.i(TAG, "Connecting RTSP (${cfg.redactedUrl(low)}, attempt=$reconnectAttempt)")
         emitStatus()
 
         val loadControl = DefaultLoadControl.Builder()
@@ -184,7 +185,7 @@ class TapoRtspPlayer(
                         if (status != "live") liveSinceMs = SystemClock.elapsedRealtime()
                         status = "live"
                         lastError = ""
-                        Log.i(TAG, "RTSP live (${cfg.redactedUrl(activeStream)})")
+                        Log.i(TAG, "RTSP live (${cfg.redactedUrl(low)})")
                         emitStatus()
                     }
                     Player.STATE_ENDED -> scheduleReconnect("RTSP stream ended")
@@ -203,7 +204,7 @@ class TapoRtspPlayer(
             override fun onPlayerError(error: PlaybackException) {
                 if (player !== exo) return
                 val detail = formatPlaybackError(error)
-                Log.w(TAG, "RTSP playback error (${cfg.redactedUrl(activeStream)}): $detail")
+                Log.w(TAG, "RTSP playback error (${cfg.redactedUrl(low)}): $detail")
                 scheduleReconnect(detail)
             }
         })
@@ -213,7 +214,7 @@ class TapoRtspPlayer(
             val rtspFactory = RtspMediaSource.Factory()
                 .setForceUseRtpTcp(true)
                 .setTimeoutMs(8_000L)
-            val mediaSource = rtspFactory.createMediaSource(MediaItem.fromUri(cfg.buildRtspUrl(activeStream)))
+            val mediaSource = rtspFactory.createMediaSource(MediaItem.fromUri(cfg.buildRtspUrl(low)))
             exo.setMediaSource(mediaSource)
             exo.prepare()
             exo.playWhenReady = true
@@ -237,9 +238,9 @@ class TapoRtspPlayer(
         reconnectAttempt++
 
         val cfg = currentConfig
-        if (cfg != null && cfg.autoFallbackSubstream && cfg.stream == "stream1" && !fallbackActive && reconnectAttempt >= 3) {
+        if (cfg != null && cfg.autoFallback && !cfg.lowQuality && cfg.lowPath != null && !fallbackActive && reconnectAttempt >= 3) {
             fallbackActive = true
-            Log.i(TAG, "Auto-switching Tapo stream1 -> stream2 after $reconnectAttempt failed attempts")
+            Log.i(TAG, "Switching to the smaller video after $reconnectAttempt failed attempts")
         }
         status = "reconnecting"
         emitStatus()
@@ -254,19 +255,6 @@ class TapoRtspPlayer(
 
     companion object {
         private const val TAG = "SnowWindow"
-
-        fun validateCredentials(config: TapoConfig): String? {
-            if (config.host.isBlank()) {
-                return "Camera IP address is required."
-            }
-            if (config.username.contains("@")) {
-                return "Use your local Tapo Camera Account username (not your TP-Link email). Set it in the Tapo app: Camera Settings → Advanced Settings → Camera Account."
-            }
-            if (config.password.contains("@")) {
-                return "Avoid '@' in the Tapo Camera Account password (Android RTSP cannot parse '@' in credentials)."
-            }
-            return null
-        }
 
         fun formatPlaybackError(error: PlaybackException): String {
             var root: Throwable? = error.cause

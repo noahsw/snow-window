@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { Mp4FragmentParser, extractAvcCodec, redactRtspUrl } = require('../lib/tapo');
+const { Mp4FragmentParser, extractAvcCodec, redactRtspUrl, buildRtspUrl, wholeAddress } = require('../lib/camera');
 
 function makeBox(type, payload) {
   const buf = Buffer.alloc(8 + payload.length);
@@ -52,4 +52,22 @@ test('redactRtspUrl masks RTSP credentials', () => {
     'rtsp://camuser:***@192.168.1.42:554/stream1'
   );
   assert.equal(redactRtspUrl('rtsp://192.168.1.42:554/stream2'), 'rtsp://192.168.1.42:554/stream2');
+});
+
+test('the address box takes an address on its own or a whole rtsp:// address', () => {
+  assert.equal(wholeAddress({ host: '192.168.1.42' }), '');
+  assert.equal(buildRtspUrl({ host: '192.168.1.42', stream: 'stream1' }), 'rtsp://192.168.1.42:554/stream1');
+  assert.equal(wholeAddress({ host: '192.168.1.42:8554/yard' }), 'rtsp://192.168.1.42:8554/yard');
+  assert.equal(
+    wholeAddress({ host: 'rtsp://10.0.0.5/cam?channel=1', username: 'me', password: 'p@ss' }),
+    'rtsp://me:p%40ss@10.0.0.5/cam?channel=1'
+  );
+  assert.equal(wholeAddress({ host: 'rtsp://a:b@10.0.0.5/live', username: 'me', password: 'x' }), 'rtsp://a:b@10.0.0.5/live');
+});
+
+test('redactRtspUrl masks passwords carried in the path', () => {
+  assert.equal(
+    redactRtspUrl('rtsp://10.0.0.5:554/user=me&password=hunter2&channel=1'),
+    'rtsp://10.0.0.5:554/user=me&password=***&channel=1'
+  );
 });

@@ -96,6 +96,7 @@
   @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 6s; } }
   textarea { width: 100%; min-height: 150px; border-radius: 10px; border: 1px solid var(--border); background: rgba(0,0,0,0.3); color: var(--muted); font: 12px ui-monospace, Menlo, monospace; padding: 10px; }
   :focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+  .photo { width: 100%; aspect-ratio: 16/9; border-radius: 11px; border: 1px solid var(--border); background: #080B10; display: block; }
   .hidden { display: none !important; }
   .link { color: var(--amber); font-size: 12px; text-decoration: none; }
 </style>
@@ -127,18 +128,44 @@
 
     <div class="card" data-setup="choose">
       <h2>What should your window show?</h2>
-      <button class="choice" id="chooseCamera" type="button"><strong>My own yard</strong><span>From a camera on your Wi-Fi</span></button>
-      <button class="choice" id="chooseDemo" type="button"><strong>The demo yard</strong><span>Nothing to set up. You can add a camera later.</span></button>
+      <button class="choice hidden" id="chooseSavedCamera" type="button"><strong>Back to my camera</strong><span>With the snowy pictures it already has</span></button>
+      <button class="choice" id="chooseCamera" type="button"><strong id="chooseCameraTitle">A live camera</strong><span>Your own yard, from a camera on your Wi-Fi</span></button>
+      <button class="choice hidden" id="chooseSavedPhoto" type="button"><strong>Back to my photo</strong><span>The one you used last time</span></button>
+      <button class="choice" id="choosePhoto" type="button"><strong id="choosePhotoTitle">A photo</strong><span>Any view you love. No camera needed.</span></button>
+      <button class="choice" id="chooseDemo" type="button"><strong>The demo yard</strong><span>Nothing to set up. You can add a camera or photo later.</span></button>
+      <input id="photoInput" type="file" accept="image/*" class="hidden" aria-label="Choose a photo" />
+      <div class="callout warn hidden" id="chooseMsg" role="alert"></div>
+    </div>
+
+    <div class="card hidden" data-setup="photo">
+      <h2>Use this photo?</h2>
+      <canvas id="photoCanvas" class="photo" width="1920" height="1080" role="img" aria-label="Your photo as it will look on the TV"></canvas>
+      <div class="field hidden" id="photoCropWrap">
+        <label for="photoCrop">Your TV is wider than this photo. Slide to choose which part to show.</label>
+        <input id="photoCrop" type="range" min="0" max="1" step="0.005" value="0.5" />
+      </div>
+      <p>It stays on your TV. It is sent to an AI service only if you have snow painted onto it in the next step.</p>
+      <p id="photoReplaces" class="hidden">It replaces your last photo and its snowy pictures.</p>
+      <div class="callout warn hidden" id="photoMsg" role="alert"></div>
+      <button class="btn primary" id="photoUseBtn" type="button">Use this photo</button>
+      <button class="btn" id="photoOtherBtn" type="button">Choose another</button>
+      <button class="linkbtn" id="photoBack" type="button">Back</button>
     </div>
 
     <form class="card hidden" data-setup="camera" id="camForm">
       <h2>Connect your camera</h2>
-      <div class="field"><label for="camHost">Camera address</label><input id="camHost" type="text" inputmode="url" placeholder="192.168.1.120" autocomplete="off" autocapitalize="off" spellcheck="false" /></div>
+      <div class="field"><label for="camHost">Camera address</label><input id="camHost" type="text" inputmode="url" placeholder="192.168.1.120 or rtsp://…" autocomplete="off" autocapitalize="off" spellcheck="false" /></div>
       <div class="field"><label for="camUser">Camera user name</label><input id="camUser" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" /></div>
       <div class="field"><label for="camPass">Camera password</label><input id="camPass" type="password" autocomplete="off" /></div>
       <details class="help"><summary>Where do I find these?</summary><div class="inner">
-        <p>In the Tapo app, open your camera's settings. The address is under <strong>Device Info</strong>. Make a user name and password under <strong>Advanced Settings → Camera Account</strong>. They are separate from the ones you sign in to the app with.</p>
-        <p>Only Tapo cameras work for now.</p>
+        <p>In your camera's app, open its settings. The address is usually under <strong>Device info</strong> or <strong>Network</strong>. The user name and password are often under <strong>Camera account</strong> or <strong>RTSP</strong>, and may need turning on. They are rarely the ones you sign in to the app with. If your camera has none, leave them empty.</p>
+        <p>If you know the whole video address, paste that instead. It starts with <strong>rtsp://</strong></p>
+        <p><strong>Tapo:</strong> the address is under Device Info. Make a user name and password under Advanced Settings → Camera Account.</p>
+        <p><strong>An old phone:</strong> install a camera app that offers RTSP, and paste the address it shows.</p>
+      </div></details>
+      <details class="help"><summary>Which cameras work?</summary><div class="inner">
+        <p>Any camera that offers a video address called RTSP. Many wired and plug-in cameras do, including most from Tapo, Reolink, Amcrest and Hikvision. We build this with a Tapo, which is a good inexpensive choice.</p>
+        <p>Most battery cameras don't, and neither do Ring, Nest, Arlo or Blink.</p>
       </div></details>
       <div class="callout hidden" id="camMsg" role="status"></div>
       <button class="btn primary" id="camConnectBtn" type="submit">Connect</button>
@@ -147,13 +174,13 @@
 
     <div class="card hidden" data-setup="snow">
       <h2>Make it snow</h2>
-      <div class="snap-box"><img id="setupSnap" alt="What your camera sees now" /></div>
-      <p id="snowIntro">An AI service paints snow onto this picture of your yard. It costs about 15 cents, once, on your own Google or OpenAI account.</p>
+      <div class="snap-box"><img id="setupSnap" alt="Your view without snow" /></div>
+      <p id="snowIntro">An AI service paints snow onto this picture. It costs about 15 cents, once, on your own Google or OpenAI account.</p>
       <div id="setupKeyWrap" class="field">
         <label for="setupKey">Your Gemini or OpenAI key</label>
         <input id="setupKey" type="password" autocomplete="off" spellcheck="false" />
         <a class="link" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Get a Gemini key (needs billing turned on)</a>
-        <label class="radio-row" style="margin-top:6px"><input id="setupKeep" type="checkbox" checked /><span>Keep the key on this TV, so it can make the matching night or day picture by itself when the light changes.</span></label>
+        <label class="radio-row" style="margin-top:6px"><input id="setupKeep" type="checkbox" checked /><span id="keepText"></span></label>
       </div>
       <div class="callout warn hidden" id="makeErr" role="alert"></div>
       <button class="btn primary" id="makeBtn" type="button">Make it snow</button>
@@ -190,7 +217,7 @@
       <p id="viewText"></p>
       <button class="btn primary hidden" id="paintBtn" type="button">Make it snow</button>
       <button class="btn hidden" id="movedBtn" type="button">I moved the camera</button>
-      <button class="btn" id="changeViewBtn" type="button">Change camera or view</button>
+      <button class="btn" id="changeViewBtn" type="button">Change what it shows</button>
     </div>
 
     <details id="advanced">
@@ -226,8 +253,8 @@
         </div></details>
 
         <details id="picturesPanel"><summary>Snowy pictures</summary><div class="inner">
-          <div class="head-row"><div class="label">Camera now</div><button class="btn small" id="retakeBtn" type="button">Refresh</button></div>
-          <div class="snap-box"><img id="snapImg" alt="What your camera sees now" /></div>
+          <div class="head-row"><div class="label">Your view now</div><button class="btn small" id="retakeBtn" type="button">Refresh</button></div>
+          <div class="snap-box"><img id="snapImg" alt="Your view without snow" /></div>
           <div class="head-row">
             <div class="label">Snowy picture</div>
             <div style="display:flex;gap:6px;">
@@ -249,7 +276,7 @@
           <button class="btn primary" id="genTwinBtn" type="button">Redo this picture (about 5 cents)</button>
           <label class="btn" style="display:flex;align-items:center;justify-content:center;">Upload a snowy picture<input id="uploadInput" type="file" accept="image/*" class="hidden" /></label>
           <button class="btn" id="copyPromptBtn" type="button">Copy the instructions for another AI tool</button>
-          <a class="btn" id="dlSnapBtn" download="snow-window-snapshot.jpg">Download the camera picture</a>
+          <a class="btn" id="dlSnapBtn" download="snow-window-snapshot.jpg">Download this view without snow</a>
           <div class="callout hidden" id="twinMsg" role="status"></div>
           <label class="radio-row"><input id="autoCaptureChk" type="checkbox" /><span>Make a missing day or night picture by itself, after 5 minutes of steady light. It stops after 2 pictures.</span></label>
           <button class="btn" id="resetTwinBtn" type="button">Delete the snowy pictures</button>
@@ -280,8 +307,8 @@
         <details><summary>Camera connection</summary><div class="inner">
           <div class="callout" id="camStatus"></div>
           <div class="callout hidden" id="alignStatus"></div>
-          <div class="field"><label for="camStream">Video quality</label><select id="camStream"><option value="stream1">Full (stream1)</option><option value="stream2">Low (stream2)</option></select></div>
-          <label class="radio-row"><input id="camFallback" type="checkbox" checked /><span>Switch to low quality if full keeps failing. This helps when two TVs share a camera.</span></label>
+          <div class="field" id="camStreamWrap"><label for="camStream">Video quality</label><select id="camStream"><option value="full">Full</option><option value="low">Low</option></select></div>
+          <label class="radio-row" id="camFallbackWrap"><input id="camFallback" type="checkbox" checked /><span>Switch to low quality if full keeps failing. This helps when two TVs share a camera.</span></label>
           <button class="btn" id="camApplyBtn" type="button">Reconnect with these settings</button>
         </div></details>
 
@@ -319,10 +346,11 @@ let twin = { hasDayTwin: false, hasNightTwin: false, hasDepthMap: false };
 let previewSlot = null;
 let debounceTimer = null;
 let sse = null;
-// null: not in setup. Otherwise 'choose' | 'camera' | 'snow'
+// null: not in setup. Otherwise 'choose' | 'camera' | 'photo' | 'snow'
 let setupStep = null;
 let connectingCamera = false;
-let hostBefore = '';
+let viewBefore = '';
+let photo = null;
 
 const hasPicture = () => !!(twin.hasDayTwin || twin.hasNightTwin);
 const making = () => make.step === 'picture' || make.step === 'depth';
@@ -333,6 +361,7 @@ async function api(path, opts = {}) {
     init.headers['Content-Type'] = 'application/json';
     init.body = JSON.stringify(opts.body);
   }
+  if (opts.raw) init.body = opts.raw;
   let res;
   try {
     res = await fetch(path, init);
@@ -386,9 +415,19 @@ function renderSetup() {
   show('setupCancel', state.setupDone && step !== 'working');
   show('setupKeyWrap', !secretInfo.anyConfigured);
   setText('snowIntro', hasPicture()
-    ? 'An AI service paints snow onto this new view. That replaces all your old snowy pictures, and costs about 15 cents on your own Google or OpenAI account.'
-    : 'An AI service paints snow onto this picture of your yard. It costs about 15 cents, once, on your own Google or OpenAI account.');
+    ? 'An AI service paints snow onto this view. That replaces the snowy pictures it has now, and costs about 15 cents on your own Google or OpenAI account.'
+    : 'An AI service paints snow onto this picture. It costs about 15 cents, once, on your own Google or OpenAI account.');
   setText('snowSkip', hasPicture() ? 'Not now, keep the old picture' : 'Not now, just show falling snow');
+  setText('keepText', state.source === 'photo' ? 'Keep the key on this TV for next time.'
+    : 'Keep the key on this TV, so it can make the matching night or day picture by itself when the light changes.');
+  // Offer what is already set up first, unless it is what's showing
+  const oldCamera = !!cam.hasSavedCamera && state.source !== 'camera';
+  const oldPhoto = !!cam.hasSavedPhoto && state.source !== 'photo';
+  show('chooseSavedCamera', oldCamera);
+  show('chooseSavedPhoto', oldPhoto);
+  setText('chooseCameraTitle', cam.hasSavedCamera ? 'A different camera' : 'A live camera');
+  setText('choosePhotoTitle', cam.hasSavedPhoto ? 'A different photo' : 'A photo');
+  show('photoReplaces', !!cam.hasSavedPhoto);
   setText('makeMsg', make.message || '');
   show('makeErr', make.step === 'error');
   setText('makeErr', make.message || '');
@@ -397,7 +436,7 @@ function renderSetup() {
     shownStep = step;
     if (step === 'snow') loadSnapshot('setupSnap');
     if (step === 'camera') {
-      if (!$('camHost').value) $('camHost').value = cam.host || '';
+      if (!$('camHost').value) $('camHost').value = cam.host ? cam.host + (cam.port === 554 ? '' : ':' + cam.port) : '';
       if (!$('camUser').value) $('camUser').value = cam.username || '';
       $('camPass').placeholder = cam.host ? 'Unchanged' : '';
     }
@@ -424,7 +463,7 @@ function onCamera(next) {
       show('camMsg', false);
       $('camPass').value = '';
       $('camConnectBtn').disabled = false;
-      if (hasPicture() && cam.host === hostBefore) return goto(null);
+      if (hasPicture() && cam.viewId === viewBefore) return goto(null);
       // The first frame can take a moment to reach the screen
       setTimeout(() => loadSnapshot('setupSnap'), 1500);
       goto('snow');
@@ -450,21 +489,75 @@ function onMake(next) {
   render();
 }
 
-function connectCamera(extra = {}) {
+function connectCamera(details) {
   return api('/api/camera/connect', {
     method: 'POST',
     body: {
-      host: $('camHost').value.trim() || cam.host || '',
-      username: $('camUser').value.trim() || cam.username || '',
-      password: $('camPass').value,
-      stream: $('camStream').value,
-      autoFallbackSubstream: $('camFallback').checked,
-      ...extra,
+      lowQuality: $('camStream').value === 'low',
+      autoFallback: $('camFallback').checked,
+      ...details,
     },
   });
 }
 
+const chooseError = (e) => { show('chooseMsg', true); $('chooseMsg').textContent = e.message; };
 $('chooseCamera').onclick = () => goto('camera');
+$('chooseSavedCamera').onclick = async () => {
+  try { cam = await api('/api/camera/connect', { method: 'POST', body: { reconnect: true } }); await finishSetup(); } catch (e) { chooseError(e); }
+};
+
+/* A photo is cropped to the shape of the TV here, so the phone shows exactly what the TV will */
+const cropAxis = () => photo.naturalWidth * 9 >= photo.naturalHeight * 16 ? 'x' : 'y';
+function drawPhoto() {
+  const iw = photo.naturalWidth, ih = photo.naturalHeight;
+  const w = Math.min(iw, ih * 16 / 9), h = w * 9 / 16;
+  const at = Number($('photoCrop').value);
+  $('photoCanvas').getContext('2d').drawImage(photo, cropAxis() === 'x' ? (iw - w) * at : 0, cropAxis() === 'y' ? (ih - h) * at : 0, w, h, 0, 0, 1920, 1080);
+}
+const pickPhoto = () => { $('photoInput').value = ''; $('photoInput').click(); };
+$('choosePhoto').onclick = pickPhoto;
+$('photoOtherBtn').onclick = pickPhoto;
+$('photoInput').onchange = (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  const img = new Image();
+  img.onload = () => {
+    photo = img;
+    $('photoCrop').value = 0.5;
+    const shape = img.naturalWidth / img.naturalHeight / (16 / 9);
+    show('photoCropWrap', shape < 0.98 || shape > 1.02);
+    show('photoMsg', false);
+    show('chooseMsg', false);
+    drawPhoto();
+    URL.revokeObjectURL(img.src);
+    goto('photo');
+  };
+  img.onerror = () => {
+    const text = "Your phone couldn't open that photo. Try another one.";
+    if (setupStep === 'photo') { show('photoMsg', true); $('photoMsg').textContent = text; } else chooseError({ message: text });
+  };
+  img.src = URL.createObjectURL(file);
+};
+$('photoCrop').oninput = drawPhoto;
+$('photoBack').onclick = () => goto('choose');
+$('photoUseBtn').onclick = async () => {
+  $('photoUseBtn').disabled = true;
+  show('photoMsg', false);
+  try {
+    const jpeg = await new Promise((done) => $('photoCanvas').toBlob(done, 'image/jpeg', 0.92));
+    state = await api('/api/photo', { method: 'POST', raw: jpeg });
+    twin = { ...twin, hasDayTwin: false, hasNightTwin: false, hasDepthMap: false };
+    cam.hasSavedPhoto = true;
+    make = { step: 'idle' };
+    goto('snow');
+  } catch (e) {
+    show('photoMsg', true);
+    $('photoMsg').textContent = e.message;
+  } finally { $('photoUseBtn').disabled = false; }
+};
+$('chooseSavedPhoto').onclick = async () => {
+  try { state = await api('/api/photo', { method: 'POST' }); onTwin(await api('/api/twin/status')); await finishSetup(); } catch (e) { chooseError(e); }
+};
 $('camBack').onclick = () => { connectingCamera = false; $('camConnectBtn').disabled = false; goto('choose'); };
 $('chooseDemo').onclick = async () => {
   try { await api('/api/camera/disconnect', { method: 'POST', body: {} }); await finishSetup(); } catch {}
@@ -472,10 +565,15 @@ $('chooseDemo').onclick = async () => {
 $('camForm').onsubmit = async (e) => {
   e.preventDefault();
   $('camConnectBtn').disabled = true;
-  message('camMsg', 'Connecting to your camera…');
-  connectingCamera = true;
-  hostBefore = cam.host;
-  try { onCamera(await connectCamera()); } catch (err) {
+  message('camMsg', 'Looking for your camera. This can take a few seconds…');
+  viewBefore = cam.viewId;
+  try {
+    // The TV answers once it has found the video, so updates about the old camera don't count until then
+    const next = await connectCamera({ address: $('camHost').value.trim(), username: $('camUser').value.trim(), password: $('camPass').value });
+    if (setupStep !== 'camera') return;
+    connectingCamera = true;
+    onCamera(next);
+  } catch (err) {
     connectingCamera = false;
     $('camConnectBtn').disabled = false;
     message('camMsg', err.message, 'warn');
@@ -521,16 +619,16 @@ function renderHome() {
   document.querySelectorAll('.preset').forEach((b) => b.classList.toggle('active', b.dataset.preset === state.preset && !e.running));
   $('soundChk').checked = !!state.audioEnabled;
 
-  const camera = state.source === 'tapo';
+  const camera = state.source === 'camera';
+  const isPhoto = state.source === 'photo';
   const trouble = camera && (cam.status === 'error' || (cam.status === 'reconnecting' && cam.reconnectAttempt > 1));
   const moved = camera && !trouble && align && align.status === 'nudged' && hasPicture();
   show('homeAlert', trouble || moved);
   if (trouble) setText('homeAlert', cam.message + (cam.showingSavedView ? ' Showing a saved view for now.' : ''));
   else if (moved) setText('homeAlert', 'Your camera seems to have moved, so the snow may not line up. If it did, tap “I moved the camera” below.');
-  setText('viewText', !camera ? 'Showing the demo yard.'
-    : hasPicture() ? 'Showing your own yard.'
-      : 'Showing your own yard with falling snow. Make it snow to cover the ground too.');
-  show('paintBtn', camera && !hasPicture());
+  setText('viewText', !camera && !isPhoto ? 'Showing the demo yard.'
+    : (isPhoto ? 'Showing your photo' : 'Showing your own yard') + (hasPicture() ? '.' : ' with falling snow. Make it snow to cover the ground too.'));
+  show('paintBtn', (camera || isPhoto) && !hasPicture());
   show('movedBtn', camera && hasPicture());
   renderAdvanced();
 }
@@ -626,19 +724,22 @@ function renderPictures() {
   if ($('depthPanel').open) setPreview('depthPreviewImg', 'depthPreviewEmpty', twin.hasDepthMap ? '/api/depth?' + q + twin.depthUpdatedAt : '');
   const nb = twin.nightBlend || 0;
   setText('twinSlotSummary', 'Day: ' + (twin.hasDayTwin ? 'ready' : 'none') + '. Night: ' + (twin.hasNightTwin ? 'ready' : 'none') + '. On TV now: ' +
-    (!hasPicture() ? 'camera with falling snow' : nb >= 0.7 ? 'night' : nb <= 0.3 ? 'day' : 'between day and night') + '.');
+    (!hasPicture() ? 'your view with falling snow' : nb >= 0.7 ? 'night' : nb <= 0.3 ? 'day' : 'between day and night') + '.');
 }
 
 function renderCamera() {
   message('camStatus', cam.message || 'No camera connected.', cam.status === 'live' ? 'ok' : (cam.status === 'error' || cam.status === 'reconnecting') ? 'warn' : '');
-  if (cam.requestedStream && document.activeElement !== $('camStream')) $('camStream').value = cam.requestedStream;
-  if (typeof cam.autoFallbackSubstream === 'boolean') $('camFallback').checked = cam.autoFallbackSubstream;
+  if (document.activeElement !== $('camStream')) $('camStream').value = cam.lowQuality ? 'low' : 'full';
+  if (typeof cam.autoFallback === 'boolean') $('camFallback').checked = cam.autoFallback;
+  show('camStreamWrap', !!cam.hasLowQuality);
+  show('camFallbackWrap', !!cam.hasLowQuality);
   $('camApplyBtn').disabled = !cam.host;
 }
 
 function renderDiagnostics() {
   const lines = {
     'Frames per second': (twin.fps || 0).toFixed(1),
+    'Showing': state.source,
     'Camera': cam.status + (cam.redactedUrl ? ' ' + cam.redactedUrl : ''),
     'Camera video': cam.videoWidth + 'x' + cam.videoHeight + (cam.fallbackActive ? ' (fallback)' : ''),
     'Reconnect attempts': cam.reconnectAttempt,
@@ -755,7 +856,7 @@ $('saveKeyBtn').onclick = async () => {
   } catch (e) { message('keySavedBox', e.message, 'warn'); }
 };
 $('forgetKeyBtn').onclick = () => api('/api/secrets', { method: 'DELETE' }).then(refreshSecrets).catch(() => {});
-$('camApplyBtn').onclick = () => connectCamera({ host: cam.host, username: cam.username, password: '' }).then(onCamera).catch((e) => message('camStatus', e.message, 'warn'));
+$('camApplyBtn').onclick = () => connectCamera({ reconnect: true }).then(onCamera).catch((e) => message('camStatus', e.message, 'warn'));
 $('diagPanel').ontoggle = () => { if ($('diagPanel').open) api('/api/twin/status').then((t) => { onTwin(t); renderDiagnostics(); }).catch(() => {}); };
 $('copyDiagBtn').onclick = () => { $('copyDiagBtn').textContent = copyText($('diagText').value) ? 'Copied' : 'Select the text to copy it'; };
 

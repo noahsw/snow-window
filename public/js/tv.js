@@ -1,6 +1,6 @@
 import { SnowWindowEngine } from './snow-engine.js';
 import { WinterAudioEngine } from './audio.js';
-import { MseTapoPlayer } from './mse-player.js';
+import { MseCameraPlayer } from './mse-player.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -68,14 +68,14 @@ async function reloadTwins() {
 }
 
 function syncMsePlayer() {
-  const wantMse = state.source === 'tapo' && cameraStatus.transport === 'fmp4' && MseTapoPlayer.isSupported();
+  const wantMse = state.source === 'camera' && cameraStatus.transport === 'fmp4' && MseCameraPlayer.isSupported();
   if (wantMse) {
     if (!msePlayer) {
-      msePlayer = new MseTapoPlayer({
-        onVideoReady: (video) => engine.setTapoVideoElement(video),
+      msePlayer = new MseCameraPlayer({
+        onVideoReady: (video) => engine.setCameraVideoElement(video),
         onError: () => {
           if (msePlayer) { msePlayer.stop(); msePlayer = null; }
-          engine.setTapoVideoElement(null);
+          engine.setCameraVideoElement(null);
         },
       });
       msePlayer.start();
@@ -83,7 +83,7 @@ function syncMsePlayer() {
   } else if (msePlayer) {
     msePlayer.stop();
     msePlayer = null;
-    engine.setTapoVideoElement(null);
+    engine.setCameraVideoElement(null);
   }
 }
 
@@ -119,7 +119,7 @@ function handleBinaryFrame(blob) {
     pendingBlob = null;
     try {
       const bitmap = await createImageBitmap(next);
-      engine.pushTapoBitmap(bitmap);
+      engine.pushCameraBitmap(bitmap);
     } catch {}
     step();
   };
