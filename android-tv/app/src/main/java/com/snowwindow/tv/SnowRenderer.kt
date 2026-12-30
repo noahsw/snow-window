@@ -114,6 +114,10 @@ class SnowRenderer(
     private val habitTex = IntArray(2)
     private val habitFbo = IntArray(2)
     private var habitIdx = 0
+    private var liveCoarseTex = 0
+    private var liveCoarseFbo = 0
+    private var bgCoarseTex = 0
+    private var bgCoarseFbo = 0
     private var leafyTex = 0
     private var leafyFbo = 0
     private var habitProg = 0
@@ -294,6 +298,10 @@ class SnowRenderer(
             habitFbo[i] = createFbo(habitTex[i])
         }
         habitNeedsReset = true
+        liveCoarseTex = createRgbaTex(densityW, densityH)
+        liveCoarseFbo = createFbo(liveCoarseTex)
+        bgCoarseTex = createRgbaTex(densityW, densityH)
+        bgCoarseFbo = createFbo(bgCoarseTex)
         leafyTex = createRgbaTex(densityW, densityH)
         leafyFbo = createFbo(leafyTex)
         detailTex = createRgbaTex(morphW, morphH)
@@ -371,6 +379,17 @@ class SnowRenderer(
         drawTo(dstFbo, tinyW, tinyH)
     }
 
+    /** Average over large cells (about 48 pixels wide on a 1080p screen). */
+    private fun coarseAverage(tex: Int, w: Int, h: Int, dstFbo: Int) {
+        GLES30.glUseProgram(boxProg)
+        bindTex(0, tex, boxProg, "u_tex")
+        GLES30.glUniform2f(loc(boxProg, "u_texel"), 1f / w, 1f / h)
+        drawTo(tinyFbo, tinyW, tinyH)
+        bindTex(0, tinyTex, boxProg, "u_tex")
+        GLES30.glUniform2f(loc(boxProg, "u_texel"), 1f / tinyW, 1f / tinyH)
+        drawTo(dstFbo, densityW, densityH)
+    }
+
     private fun downsampleTo(tex: Int, dstFbo: Int) {
         GLES30.glUseProgram(blitProg)
         bindTex(0, tex, blitProg, "u_tex")
@@ -410,13 +429,9 @@ class SnowRenderer(
             drawTo(morphFbo[dst], morphW, morphH)
             src = morphTex[dst]
         }
-        GLES30.glUseProgram(boxProg)
-        bindTex(0, motionTex, boxProg, "u_tex")
-        GLES30.glUniform2f(loc(boxProg, "u_texel"), 1f / bgW, 1f / bgH)
-        drawTo(tinyFbo, tinyW, tinyH)
-        bindTex(0, tinyTex, boxProg, "u_tex")
-        GLES30.glUniform2f(loc(boxProg, "u_texel"), 1f / tinyW, 1f / tinyH)
-        drawTo(densityFbo, densityW, densityH)
+        coarseAverage(motionTex, bgW, bgH, densityFbo)
+        coarseAverage(lowTex, bgW, bgH, liveCoarseFbo)
+        if (learnHabit) coarseAverage(bgTex[bgIdx], bgW, bgH, bgCoarseFbo)
         if (learnHabit) {
             val next = 1 - habitIdx
             GLES30.glUseProgram(habitProg)
@@ -435,6 +450,8 @@ class SnowRenderer(
         bindTex(4, habitTex[habitIdx], maskProg, "u_habit")
         bindTex(5, leafyTex, maskProg, "u_leafy")
         bindTex(6, bgTex[bgIdx], maskProg, "u_scene")
+        bindTex(7, liveCoarseTex, maskProg, "u_liveCoarse")
+        bindTex(8, bgCoarseTex, maskProg, "u_sceneCoarse")
         GLES30.glUniform1f(loc(maskProg, "u_detailAmount"), if (sceneDetail) 0.75f else 0f)
         drawTo(maskFbo, bgW, bgH)
     }
@@ -457,13 +474,7 @@ class SnowRenderer(
         bindTex(0, scratchTex, blitProg, "u_tex")
         drawTo(detailFbo, morphW, morphH)
         // How finely textured each area is overall: high for trees and hedges, low for a road
-        GLES30.glUseProgram(boxProg)
-        bindTex(0, detailTex, boxProg, "u_tex")
-        GLES30.glUniform2f(loc(boxProg, "u_texel"), 1f / morphW, 1f / morphH)
-        drawTo(tinyFbo, tinyW, tinyH)
-        bindTex(0, tinyTex, boxProg, "u_tex")
-        GLES30.glUniform2f(loc(boxProg, "u_texel"), 1f / tinyW, 1f / tinyH)
-        drawTo(leafyFbo, densityW, densityH)
+        coarseAverage(detailTex, morphW, morphH, leafyFbo)
     }
 
     private fun bakeNoise() {
@@ -1202,16 +1213,28 @@ uniform sampler2D u_habit;
 uniform sampler2D u_leafy;
 uniform sampler2D u_scene;
 uniform float u_detailAmount;
-void main() {
-    float fill = smoothstep(0.01, 0.05, texture(u_density, v_uv).r) * (1.0 - smoothstep(0.30, 0.55, texture(u_habit, v_uv).r))
-        * (1.0 - smoothstep(0.10, 0.20, texture(u_leafy, v_uv).r));
-    float moving = max(texture(u_motion, v_uv).r, texture(u_closed, v_uv).r * fill);
-    // Colourful detail (leaves, tiles) may show; dark overhead wires would only blur against their snowy copies
-    vec3 c = texture(u_scene, v_uv).rgb;
+uniform sampler2D u_liveCoarse;
+uniform sampler2D u_sceneCoarse;
+float saturation(vec3 c) {
     float hi = max(c.r, max(c.g, c.b));
-    float colour = (hi - min(c.r, min(c.g, c.b))) / max(hi, 0.05);
-    float detail = texture(u_detail, v_uv).r * u_detailAmount * smoothstep(0.06, 0.22, colour);
-    outColor = vec4(max(moving, detail), 0.0, 0.0, 1.0);
+    return (hi - min(c.r, min(c.g, c.b))) / max(hi, 0.05);
+}
+void main() {
+    float stirring = smoothstep(0.30, 0.55, texture(u_habit, v_uv).r);
+    float leafy = texture(u_leafy, v_uv).r;
+    float fill = smoothstep(0.01, 0.05, texture(u_density, v_uv).r) * (1.0 - stirring) * (1.0 - smoothstep(0.10, 0.20, leafy));
+    float moving = max(texture(u_motion, v_uv).r, texture(u_closed, v_uv).r * fill);
+
+    // Wind only shuffles a plant's own colours around, while a vehicle changes the colour of the whole area. Where
+    // plants are likely (colourful, finely textured or often stirring), movement must do that to cut the snow away.
+    vec3 sceneCoarse = texture(u_sceneCoarse, v_uv).rgb;
+    float plant = max(stirring, max(smoothstep(0.05, 0.12, leafy), smoothstep(0.10, 0.25, saturation(sceneCoarse))));
+    float change = length(texture(u_liveCoarse, v_uv).rgb - sceneCoarse);
+    moving *= mix(1.0, smoothstep(0.06, 0.14, change), plant);
+
+    // Colourful detail (leaves, tiles) may show; dark overhead wires would only blur against their snowy copies
+    float detail = texture(u_detail, v_uv).r * u_detailAmount * smoothstep(0.06, 0.22, saturation(texture(u_scene, v_uv).rgb));
+    outColor = vec4(max(moving, detail * (1.0 - 0.5 * stirring)), 0.0, 0.0, 1.0);
 }
 """
 
