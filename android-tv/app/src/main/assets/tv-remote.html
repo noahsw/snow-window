@@ -155,7 +155,7 @@
         <button class="btn" id="camDisconnectBtn" type="button">Use Demo</button>
       </div>
       <div class="callout">
-        <strong>In the Tapo app:</strong> Camera Settings → <strong>Advanced Settings → Camera Account</strong>. Create a local username &amp; password and copy the IP from <strong>Device Info</strong>.
+        <strong>In the Tapo app:</strong> Camera Settings → <strong>Advanced Settings → Camera Account</strong>. Use a local <strong>Camera Account</strong> (not your TP-Link email, and avoid <code>@</code> in the password), and copy the IP from <strong>Device Info</strong>.
       </div>
     </div>
   </section>
@@ -244,7 +244,8 @@ function headers(extra = {}) {
 }
 
 async function api(path, opts = {}) {
-  const res = await fetch(path, opts);
+  const reqHeaders = { 'X-Snow-Pin': pin, ...(opts.headers || {}) };
+  const res = await fetch(path, { ...opts, headers: reqHeaders });
   const data = await res.json().catch(() => ({}));
   if (res.status === 403 || res.status === 429) {
     $('pinCard').classList.remove('hidden');
@@ -306,13 +307,21 @@ function renderState() {
 
 function renderCam(cam) {
   const cbox = $('camStatus');
-  cbox.className = 'callout' + (cam.status === 'live' ? ' ok' : cam.status === 'error' ? ' warn' : '');
+  cbox.className = 'callout' + (cam.status === 'live' ? ' ok' : (cam.status === 'error' || cam.status === 'reconnecting') ? ' warn' : '');
   const fb = cam.fallbackActive ? ' (auto-fallback stream2)' : '';
-  cbox.textContent = cam.status === 'live'
-    ? ('Live: ' + cam.host + ' (' + cam.stream + ')' + fb)
-    : (cam.lastError || ('Status: ' + cam.status));
+  if (cam.status === 'live') {
+    cbox.textContent = 'Live: ' + cam.host + ' (' + cam.stream + ')' + fb;
+  } else if (cam.status === 'error') {
+    cbox.textContent = cam.lastError || 'Camera connection error';
+  } else if (cam.status === 'reconnecting') {
+    cbox.textContent = 'Reconnecting (#' + (cam.reconnectAttempt || 1) + ') — ' + (cam.lastError || 'retrying…');
+  } else {
+    cbox.textContent = 'Status: ' + cam.status + (cam.lastError ? ' — ' + cam.lastError : '');
+  }
   if (cam.host && !$('camHost').value) $('camHost').value = cam.host;
   if (cam.username && !$('camUser').value) $('camUser').value = cam.username;
+  if (cam.requestedStream && document.activeElement !== $('camStream')) $('camStream').value = cam.requestedStream;
+  if (typeof cam.autoFallbackSubstream === 'boolean' && document.activeElement !== $('camFallback')) $('camFallback').checked = cam.autoFallbackSubstream;
 }
 
 function sendPatch(patch, immediate = false) {
@@ -470,6 +479,11 @@ $('uploadInput').onchange = async (e) => {
 
 buildPresets();
 if (pin) refreshAll(); else $('pinCard').classList.remove('hidden');
+setInterval(() => {
+  if (pin && (!sse || sse.readyState !== 1)) {
+    api('/api/camera/status').then(renderCam).catch(() => {});
+  }
+}, 4000);
 </script>
 </body>
 </html>

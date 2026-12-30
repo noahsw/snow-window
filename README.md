@@ -18,7 +18,7 @@ Built specifically for **Sony Bravia 4K UR2** (Android TV 9 / API 28) and **Sony
 
 ### Install the APK via ADB (~2 minutes per TV)
 
-1. Download **`snow-window-tv-v1.1.0.apk`** from the [GitHub Releases](https://github.com/noahsw/snow-window/releases) page (built automatically by GitHub Actions on every `v*` tag, or build it from `android-tv/` below).
+1. Download **`snow-window-tv-v1.1.1.apk`** from the [GitHub Releases](https://github.com/noahsw/snow-window/releases) page (built automatically by GitHub Actions on every `v*` tag, or build it from `android-tv/` below).
 2. On your Sony TV:
    - Go to **Settings → System → About → Android TV OS build** and press **OK 7 times** to unlock Developer Options.
    - Open **Settings → System → Developer Options** and enable **USB debugging** (and **Network debugging** if shown).
@@ -27,7 +27,7 @@ Built specifically for **Sony Bravia 4K UR2** (Android TV 9 / API 28) and **Sony
    ```bash
    adb connect <tv-ip>:5555
    # Accept the "Allow USB debugging?" prompt on your Sony TV screen
-   adb install -r snow-window-tv-v1.1.0.apk
+   adb install -r snow-window-tv-v1.1.1.apk
    ```
 4. Launch **Snow Window** from your Sony TV app row (or choose **Snow Window** as your Sony TV Screensaver under **Settings → System → Ambient Mode / Screen Saver**).
 5. Scan the **QR code** shown on your TV with your phone to:
