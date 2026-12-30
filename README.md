@@ -36,19 +36,17 @@ Built specifically for **Sony Bravia 4K UR2** (Android TV 9 / API 28) and **Sony
    2. **Choose your view:** your own camera or the demo yard. For a Tapo camera, the address is under *Device Info* and the user name and password are under *Advanced Settings → Camera Account* in the Tapo app.
    3. **Make it snow:** paste a Gemini or OpenAI key and tap once. The TV makes the snowy picture and the depth picture. If you let it keep the key, it makes the matching night (or day) picture by itself later.
 
-### An Evening That Runs Itself
+### Everyday Use
 
-Once set up, there is nothing to operate. The yard is white at every hour, and only the falling snow changes: flurries at dusk, steady snow through the evening, and a quiet night from bedtime. The day shows the full look.
+Once set up, there is nothing to operate. The TV keeps the scene you pick, day and night.
 
-- It follows the clock, so a TV switched on at 8 PM joins the evening where it should be.
-- Dusk is estimated from the date and time zone, usually to within about half an hour. No location is used. You can set the start time under **Advanced → Evening and light**.
-- Picking a scene or moving a slider holds that look until the next evening begins. **Evening** on the TV, or **Go back to the evening now** on the phone, resumes it.
-- The full look is your own. Tune it under **Advanced → Fine tuning**, then tap **Make this my everyday look**.
+- **Dynamic snowfall** on the phone page lets the snow drift between lighter and heavier by itself. It is off by default. Only the falling snow changes, and it never gets heavier than the scene you picked.
+- Tune the look under **Advanced → Fine tuning**.
 
 ### TV Remote
 - **Left / Right:** Pick another scene
 - **Center / OK:** A gust of wind
-- **Up / Menu:** Quick bar (Evening, scenes, Gust, Sound, Phone, and an Advanced button for Day/Night, Before/After and New PIN)
+- **Up / Menu:** Quick bar (scenes, Gust, Sound, Phone, and an Advanced button for Day/Night, Before/After and New PIN)
 - **Down:** Show or hide the phone code and PIN
 - **Play / Pause:** Start or stop *Blizzard Buildup*
 - **Back:** Close what is open (press twice to exit)

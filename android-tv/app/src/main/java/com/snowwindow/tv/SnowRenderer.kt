@@ -211,9 +211,6 @@ class SnowRenderer(
     private var smoothGround = 0.78f
     private var ambientEstimate = 0.68f
     private var smoothNightBlend = 0f
-    private var shownState: SnowState? = null
-    private var shownFor: SnowState? = null
-    private var lastLookNs = 0L
 
     @Volatile var latestAmbientLuma: Float = 0.68f
         private set
@@ -392,7 +389,7 @@ class SnowRenderer(
         startNs = System.nanoTime()
         lastNs = startNs
         lastAlignNs = startNs
-        smoothGround = state.effective(System.currentTimeMillis()).effectiveGroundSnow()
+        smoothGround = state.effectiveGroundSnow()
         tapoFirstFrameSeen = false
         lastBgUpdateNs = 0L
         bgNeedsReset.set(true)
@@ -547,24 +544,6 @@ class SnowRenderer(
         drawTo(noiseFbo, noiseW, noiseH)
     }
 
-    /** The settings to draw now. While the evening runs itself they drift, so they are worked out once a second. */
-    private fun currentLook(nowNs: Long): SnowState {
-        val chosen = state
-        val nowMs = System.currentTimeMillis()
-        if (!chosen.eveningRunning(nowMs)) {
-            shownState = null
-            shownFor = chosen
-            return chosen
-        }
-        val shown = shownState
-        if (shown != null && chosen === shownFor && nowNs - lastLookNs < 1_000_000_000L) return shown
-        val target = chosen.effective(nowMs)
-        val from = shown?.look ?: if (shownFor == null) target.look else shownFor!!.look
-        lastLookNs = nowNs
-        shownFor = chosen
-        return target.withLook(from.stepTowards(target.look, 0.04f)).also { shownState = it }
-    }
-
     private fun trackFps(nowNs: Long) {
         if (fpsWindowStartNs == 0L) {
             fpsWindowStartNs = nowNs
@@ -605,7 +584,7 @@ class SnowRenderer(
         lastNs = nowNs
         trackFps(nowNs)
 
-        val st = currentLook(nowNs)
+        val st = state.effective(System.currentTimeMillis())
         gustVelocity += (gustTarget - gustVelocity) * min(1f, dt * 3.8f)
         gustTarget *= exp(-dt * 1.15f)
 

@@ -190,7 +190,7 @@ class MainActivity : Activity() {
                     if (slot != "all") applyState(state.copy(engineMode = "twin", nightMode = "auto"), announce = false)
                 }
                 override fun onDepthUpdated() = renderer.requestTwinReload()
-                override fun getPublicState(): JSONObject = publicStateJson()
+                override fun getPublicState(): JSONObject = state.toJson()
                 override fun getMakeStatus(): JSONObject = snowMaker.status
                 override fun makeItSnow(key: Pair<String, String>, keepKey: Boolean): Boolean {
                     if (!snowMaker.begin()) return false
@@ -230,11 +230,6 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun publicStateJson(): JSONObject {
-        val s = state
-        return s.toJson().put("eveningNow", s.eveningJson(System.currentTimeMillis()))
-    }
-
     private val snowWork = object : SnowMaker.Work {
         override fun cameraLiveMs(): Long? =
             if (state.source == "tapo" && rtspPlayer.status == "live") SystemClock.elapsedRealtime() - rtspPlayer.liveSinceMs else null
@@ -254,7 +249,8 @@ class MainActivity : Activity() {
             uiHandler.post {
                 applyState(
                     state.copy(engineMode = "twin", nightMode = "auto", autoCaptureTwins = keepKey, autoCaptureCount = 0)
-                        .finishSetup(),
+                        // A new picture later on keeps the look that was chosen since
+                        .let { if (it.setupDone) it else it.finishSetup() },
                     announce = false,
                 )
             }
@@ -339,10 +335,10 @@ class MainActivity : Activity() {
         vault.saveState(next)
         renderer.updateState(next)
         audioSynth.update(next.audioEnabled, next.wind, next.windVolume, next.fireplaceVolume, renderer.currentGust())
-        if (::webServer.isInitialized) webServer.broadcastEvent("state", publicStateJson())
+        if (::webServer.isInitialized) webServer.broadcastEvent("state", state.toJson())
         if (announce) {
             val label = SnowPresets.byId(next.preset)?.label ?: next.preset
-            showToast(if (next.evening && next.setupDone) "$label for now" else label)
+            showToast(label)
         }
     }
 
@@ -354,12 +350,7 @@ class MainActivity : Activity() {
     }
 
     private fun pickScene(preset: SnowPreset) =
-        applyState(preset.apply(state).pickedByHand(System.currentTimeMillis()), announce = true)
-
-    private fun resumeEvening() {
-        applyState(state.copy(evening = true, eveningPausedUntil = 0L), announce = false)
-        showToast("The evening is running itself")
-    }
+        applyState(preset.apply(state), announce = true)
 
     private fun cycleNightMode() {
         val nextMode = when (state.nightMode) {
@@ -375,7 +366,9 @@ class MainActivity : Activity() {
         uiHandler.removeCallbacks(hideHudTask)
         if (hudBar.visibility != View.VISIBLE) {
             hudBar.visibility = View.VISIBLE
-            hudBar.getChildAt(0).requestFocus()
+            // Start on the scene that is showing, so a stray OK press changes nothing
+            val current = hudBar.findViewWithTag<View>(state.preset)?.takeIf { it.visibility == View.VISIBLE }
+            (current ?: hudBar.getChildAt(SnowPresets.ALL.size)).requestFocus()
         }
         hudBar.animate().alpha(1f).setDuration(180).start()
         uiHandler.postDelayed(hideHudTask, 8_000L)
@@ -443,7 +436,7 @@ class MainActivity : Activity() {
                     state.copy(
                         autoBuildup = nextBuildup,
                         autoBuildupStartedAt = if (nextBuildup) System.currentTimeMillis() else 0L,
-                    ).pickedByHand(System.currentTimeMillis()),
+                    ),
                     announce = false,
                 )
                 showToast(if (nextBuildup) "Blizzard Buildup started" else "Buildup paused")
@@ -561,17 +554,17 @@ class MainActivity : Activity() {
             alpha = 0f
         }
 
-        fun addBtn(label: String, accent: Boolean = false, onClick: () -> Unit): View {
+        fun addBtn(label: String, onClick: () -> Unit): View {
             val tv = TextView(this).apply {
                 text = label
                 textSize = 12f
-                setTextColor(if (accent) Color.parseColor("#17120B") else Color.parseColor("#F3F6FA"))
-                setTypeface(typeface, if (accent) Typeface.BOLD else Typeface.NORMAL)
+                setTextColor(Color.parseColor("#F3F6FA"))
+                setTypeface(typeface, Typeface.NORMAL)
                 setPadding(dp(11), dp(8), dp(11), dp(8))
                 isFocusable = true
                 isFocusableInTouchMode = true
                 val idleBg = pillBg(
-                    if (accent) Color.parseColor("#E2A45B") else Color.parseColor("#14FFFFFF"),
+                    Color.parseColor("#14FFFFFF"),
                     Color.parseColor("#24FFFFFF"),
                     dp(10),
                 )
@@ -579,7 +572,7 @@ class MainActivity : Activity() {
                 background = idleBg
                 setOnFocusChangeListener { _, hasFocus ->
                     background = if (hasFocus) focusBg else idleBg
-                    setTextColor(if (hasFocus || accent) Color.parseColor("#17120B") else Color.parseColor("#F3F6FA"))
+                    setTextColor(if (hasFocus) Color.parseColor("#17120B") else Color.parseColor("#F3F6FA"))
                     if (hasFocus) showHud()
                 }
                 setOnClickListener { onClick(); showHud() }
@@ -593,8 +586,7 @@ class MainActivity : Activity() {
             return tv
         }
 
-        addBtn("Evening", accent = true) { resumeEvening() }
-        val scenes = SnowPresets.ALL.map { p -> addBtn(p.shortLabel) { pickScene(p) } }
+        val scenes = SnowPresets.ALL.map { p -> addBtn(p.shortLabel) { pickScene(p) }.apply { tag = p.id } }
         addBtn("Gust") { renderer.triggerGust(0.95f, if (state.wind >= 0f) 1f else -1f) }
         addBtn("Sound") {
             applyState(state.copy(audioEnabled = !state.audioEnabled), announce = false)

@@ -172,15 +172,10 @@
     <div class="callout warn hidden" id="homeAlert" role="status"></div>
 
     <div class="card">
-      <label class="switch" for="eveningChk"><h2>Let the evening run itself</h2><input id="eveningChk" type="checkbox" /></label>
-      <p class="lead" id="eveningText"></p>
-      <button class="btn hidden" id="resumeBtn" type="button">Go back to the evening now</button>
-      <div class="switch" id="bedRow"><label for="bedInput">Quiet by</label><input id="bedInput" type="time" step="300" /></div>
-    </div>
-
-    <div class="card">
-      <h2>Or pick a scene</h2>
+      <h2>Pick a scene</h2>
       <div class="presets" id="presets"></div>
+      <label class="switch" for="dynamicChk">Dynamic snowfall<input id="dynamicChk" type="checkbox" /></label>
+      <p>The snow drifts between lighter and heavier by itself. Off keeps it steady.</p>
       <button class="btn" id="gustBtn" type="button">Send a gust of wind</button>
       <label class="switch" for="soundChk">Wind and fireplace sounds<input id="soundChk" type="checkbox" /></label>
     </div>
@@ -197,7 +192,6 @@
       <summary>Advanced</summary>
       <div class="inner">
         <details><summary>Fine tuning</summary><div class="inner">
-          <p>Moving a slider holds that look until the next evening begins.</p>
           <div class="sl-row"><div class="sl-head"><label for="sGround">Snow on the ground</label><span class="sl-val" id="vGround"></span></div><input id="sGround" type="range" min="0" max="1" step="0.01" /></div>
           <div class="sl-row"><div class="sl-head"><label for="sFall">Falling snow</label><span class="sl-val" id="vFall"></span></div><input id="sFall" type="range" min="0" max="1" step="0.01" /></div>
           <div class="sl-row"><div class="sl-head"><label for="sWind">Wind</label><span class="sl-val" id="vWind"></span></div><input id="sWind" type="range" min="-1" max="1" step="0.02" /></div>
@@ -208,14 +202,9 @@
           <div class="sl-row"><div class="sl-head"><label for="sMotion">Show moving things</label><span class="sl-val" id="vMotion"></span></div><input id="sMotion" type="range" min="0" max="1" step="0.01" /></div>
           <div class="sl-row"><div class="sl-head"><label for="sWindVol">Wind volume</label><span class="sl-val" id="vWindVol"></span></div><input id="sWindVol" type="range" min="0" max="1" step="0.01" /></div>
           <div class="sl-row"><div class="sl-head"><label for="sFireVol">Fireplace volume</label><span class="sl-val" id="vFireVol"></span></div><input id="sFireVol" type="range" min="0" max="1" step="0.01" /></div>
-          <button class="btn" id="keepLookBtn" type="button">Make this my everyday look</button>
-          <p id="keepLookMsg" class="hidden" role="status"></p>
         </div></details>
 
-        <details><summary>Evening and light</summary><div class="inner">
-          <div class="switch"><label for="startInput">Evening starts at</label><input id="startInput" type="time" step="300" /></div>
-          <button class="btn small" id="duskBtn" type="button">Start at dusk</button>
-          <p id="startText"></p>
+        <details><summary>Day and night</summary><div class="inner">
           <div class="label">Day or night picture</div>
           <div class="row3">
             <button class="btn" data-night="auto" type="button">Automatic</button>
@@ -360,9 +349,6 @@ function connected(ok, text) {
 }
 
 const pct = (v) => Math.round((v || 0) * 100) + '%';
-const toTime = (m) => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
-const fromTime = (t) => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
-const sayTime = (m) => new Date(2000, 0, 1, Math.floor(m / 60), m % 60).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 const setText = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text; };
 const message = (id, text, kind = '') => { $(id).className = 'callout ' + kind; $(id).textContent = text; };
 
@@ -494,31 +480,10 @@ $('snowSkip').onclick = () => finishSetup().catch(() => {});
 $('setupCancel').onclick = () => { connectingCamera = false; make = { step: 'idle' }; goto(null); };
 
 /* ---------- Everyday ---------- */
-function eveningWords() {
-  const e = state.eveningNow || {};
-  const start = sayTime(e.start || 0);
-  const bed = sayTime(e.bedtime || 0);
-  if (!state.evening) return 'Off. The window keeps the scene you pick.';
-  if (!e.running) return 'Holding the scene you picked. The evening takes over again at the next dusk.';
-  return {
-    flurries: 'Light flurries are falling.',
-    building: 'The snow is picking up.',
-    full: 'Snow is falling steadily.',
-    easing: 'The snow is easing off. It will be quiet by ' + bed + '.',
-    still: 'Quiet until morning, with just a few flakes.',
-    day: 'Snowing through the day. Evening flurries start around ' + start + '.',
-  }[e.phase] || '';
-}
-
 function renderHome() {
   shownStep = null;
-  const e = state.eveningNow || {};
-  $('eveningChk').checked = !!state.evening;
-  setText('eveningText', eveningWords());
-  show('resumeBtn', !!state.evening && !e.running);
-  show('bedRow', !!state.evening);
-  if (document.activeElement !== $('bedInput')) $('bedInput').value = toTime(state.bedtime);
-  document.querySelectorAll('.preset').forEach((b) => b.classList.toggle('active', b.dataset.preset === state.preset && !e.running));
+  $('dynamicChk').checked = !!state.dynamicSnowfall;
+  document.querySelectorAll('.preset').forEach((b) => b.classList.toggle('active', b.dataset.preset === state.preset));
   $('soundChk').checked = !!state.audioEnabled;
 
   const camera = state.source === 'tapo';
@@ -538,9 +503,7 @@ function renderHome() {
 function applyServerState(s) { state = s; render(); }
 
 function sendPatch(patch, immediate = false) {
-  // A look chosen by hand puts the evening on hold
-  const eveningNow = 'preset' in patch ? { ...state.eveningNow, running: false } : state.eveningNow;
-  state = { ...state, ...patch, eveningNow };
+  state = { ...state, ...patch };
   render();
   clearTimeout(debounceTimer);
   const go = () => api('/api/state', { method: 'POST', body: patch }).then(applyServerState).catch(() => {});
@@ -556,9 +519,7 @@ PRESETS.forEach((p, i) => {
   b.onclick = () => sendPatch(p.patch, true);
   $('presets').appendChild(b);
 });
-$('eveningChk').onchange = (e) => sendPatch({ evening: e.target.checked, eveningPausedUntil: 0 }, true);
-$('resumeBtn').onclick = () => sendPatch({ eveningPausedUntil: 0 }, true);
-$('bedInput').onchange = (e) => { if (e.target.value) sendPatch({ bedtime: fromTime(e.target.value) }, true); };
+$('dynamicChk').onchange = (e) => sendPatch({ dynamicSnowfall: e.target.checked }, true);
 $('soundChk').onchange = (e) => sendPatch({ audioEnabled: e.target.checked }, true);
 $('gustBtn').onclick = () => api('/api/gust', { method: 'POST', body: {} }).catch(() => {});
 $('paintBtn').onclick = () => { make = { step: 'idle' }; goto('snow'); };
@@ -586,17 +547,11 @@ SLIDERS.forEach(([id, , key, look]) => {
 });
 
 function renderAdvanced() {
-  const e = state.eveningNow || {};
-  const now = e.running && e.look ? e.look : state;
-  SLIDERS.forEach(([id, vid, key, look]) => {
-    const v = look ? now[key] : state[key];
+  SLIDERS.forEach(([id, vid, key]) => {
+    const v = state[key];
     if (document.activeElement !== $(id)) $(id).value = v;
     $(vid).textContent = pct(v);
   });
-  $('keepLookBtn').disabled = !!e.running;
-  if (document.activeElement !== $('startInput')) $('startInput').value = toTime(e.start || 0);
-  setText('startText', state.eveningStart < 0 ? 'Set to dusk, worked out from the date and your time zone.' : 'Set by hand.');
-  $('duskBtn').disabled = state.eveningStart < 0;
   document.querySelectorAll('[data-night]').forEach((b) => b.classList.toggle('active', b.dataset.night === (state.nightMode || 'auto')));
   $('splitBtn').classList.toggle('active', !!state.splitCompare);
   setText('splitBtn', state.splitCompare ? 'Hide before and after on TV' : 'Show before and after on TV');
@@ -650,7 +605,7 @@ function renderDiagnostics() {
     'Pictures loaded': 'day ' + !!twin.rendererHasTwin + ', night ' + !!twin.rendererHasNightTwin + ', depth ' + !!twin.rendererHasDepth,
     'Automatic pictures': (twin.autoCaptureTwins ? 'on' : 'off') + ', ' + twin.autoCaptureCount + ' of ' + twin.autoCaptureLimit + ' used',
     'Last picture': make.step + (make.detail ? ': ' + make.detail : ''),
-    'Evening': JSON.stringify(state.eveningNow),
+    'Dynamic snowfall': state.dynamicSnowfall ? 'on' : 'off',
   };
   $('diagText').value = Object.entries(lines).map(([k, v]) => k + ': ' + v).join('\n');
 }
@@ -700,15 +655,6 @@ async function makeOne(btnId, msgId, path, body, waiting, done) {
   } finally { $(btnId).disabled = false; }
 }
 
-$('keepLookBtn').onclick = () => {
-  api('/api/state', { method: 'POST', body: { keepLookForEvening: true } }).then((s) => {
-    applyServerState(s);
-    show('keepLookMsg', true);
-    $('keepLookMsg').textContent = 'Saved. Your yard now keeps this look every day.';
-  }).catch(() => {});
-};
-$('startInput').onchange = (e) => { if (e.target.value) sendPatch({ eveningStart: fromTime(e.target.value) }, true); };
-$('duskBtn').onclick = () => sendPatch({ eveningStart: -1 }, true);
 document.querySelectorAll('[data-night]').forEach((b) => { b.onclick = () => sendPatch({ nightMode: b.dataset.night }, true); });
 $('splitBtn').onclick = () => sendPatch({ splitCompare: !state.splitCompare }, true);
 document.querySelectorAll('[data-preview-slot]').forEach((b) => { b.onclick = () => { previewSlot = b.dataset.previewSlot; renderPictures(); }; });
@@ -799,7 +745,7 @@ $('pinInput').onkeydown = (e) => { if (e.key === 'Enter') $('savePinBtn').click(
 const start = () => refreshAll().then(connectEvents).catch(() => {});
 if (pin) start(); else { show('pinCard', true); connected(false, 'PIN needed'); }
 
-// Phones drop the live connection while asleep, and the evening moves on by itself
+// Phones drop the live connection while asleep
 setInterval(() => {
   if (!pin || document.hidden || !$('pinCard').classList.contains('hidden')) return;
   if (!state || !sse || sse.readyState !== 1) start();
