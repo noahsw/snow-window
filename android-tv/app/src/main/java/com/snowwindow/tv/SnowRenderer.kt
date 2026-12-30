@@ -126,6 +126,12 @@ class SnowRenderer(
     private var detailFbo = 0
     private var lastDetailNs = 0L
     private var detailSamples = 0
+    private var sceneTex = 0
+    private var sceneFbo = 0
+    private var sceneReady = false
+    private var scenePending = false
+    private var lastSceneNs = 0L
+    private var lastSceneState: SnowState? = null
     private var lastSceneDetail = false
     private var bgIdx = 0
     private var lowTex = 0
@@ -249,6 +255,10 @@ class SnowRenderer(
         vao = vaos[0]
 
         uniformLocations.clear()
+        // Names from a lost GL context must not be deleted in the new one
+        sceneTex = 0
+        sceneFbo = 0
+        sceneReady = false
         src2dProg = createProgram(FULLSCREEN_VERT, SRC_2D_FRAG)
         srcOesProg = createProgram(FULLSCREEN_VERT, SRC_OES_FRAG)
         bgProg = createProgram(FULLSCREEN_VERT, BG_FRAG)
@@ -362,6 +372,19 @@ class SnowRenderer(
         surfaceWidth = width.coerceAtLeast(1)
         surfaceHeight = height.coerceAtLeast(1)
         noiseDirty = true
+        releaseSceneTarget()
+        sceneTex = createRgbaTex(surfaceWidth, surfaceHeight)
+        sceneFbo = createFbo(sceneTex)
+    }
+
+    private fun releaseSceneTarget() {
+        if (sceneTex != 0) {
+            GLES30.glDeleteFramebuffers(1, intArrayOf(sceneFbo), 0)
+            GLES30.glDeleteTextures(1, intArrayOf(sceneTex), 0)
+        }
+        sceneTex = 0
+        sceneFbo = 0
+        sceneReady = false
     }
 
     private fun drawTo(fbo: Int, w: Int, h: Int) {
@@ -548,7 +571,9 @@ class SnowRenderer(
         }
 
         var sourceDirty = sourceNeedsRedraw.getAndSet(false)
-        if (frameAvailable.getAndSet(false)) {
+        // A new camera frame is prepared in one frame and drawn into the scene in the next, so neither takes long
+        // enough to hold up the falling snow
+        if (!scenePending && frameAvailable.getAndSet(false)) {
             try {
                 surfaceTexture?.updateTexImage()
                 surfaceTexture?.getTransformMatrix(stMatrix)
@@ -634,6 +659,7 @@ class SnowRenderer(
             bgChanged = true
         }
 
+        var maskChanged = false
         // Motion mask: live and background are compared at the SAME resolution. Comparing the sharper
         // full-size frame made every hard edge look like movement and punched holes in the snow.
         if (sourceDirty || bgChanged || st.motionCutout != lastMotionCutout || st.sceneDetail != lastSceneDetail) {
@@ -647,6 +673,7 @@ class SnowRenderer(
             GLES30.glUniform1f(loc(motionProg, "u_motionCutout"), st.motionCutout)
             drawTo(motionFbo, bgW, bgH)
             fillMotionGaps(st.sceneDetail, bgChanged)
+            maskChanged = true
         }
 
         // Periodic ambient luminance & Sobel NCC camera alignment check (~every 4 seconds)
@@ -672,40 +699,19 @@ class SnowRenderer(
         val mediaH = if (st.source == "tapo") (onVideoSizeRef?.videoHeight ?: 720).toFloat() else 756f
         val uvMap = computeCoverUv(mediaW, mediaH)
 
-        // Pass 3: Ground snow composite
-        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
-        GLES30.glViewport(0, 0, surfaceWidth, surfaceHeight)
-        GLES30.glUseProgram(compProg)
-        bindTex(0, sourceTex, compProg, "u_video")
-        bindTex(1, maskTex, compProg, "u_motion")
-        bindTex(2, snowTwinTex, compProg, "u_snowTwin")
-        bindTex(3, snowTwinNightTex, compProg, "u_snowTwinNight")
-        bindTex(4, baseSnapTex, compProg, "u_baseSnap")
-        bindTex(5, skyTex, compProg, "u_sky")
-        bindTex(6, baseSnapNightTex, compProg, "u_baseSnapNight")
-        bindTex(7, liveAvgTex, compProg, "u_liveAvg")
-        bindTex(8, baseAvgTex, compProg, "u_baseAvg")
-        bindTex(9, baseAvgNightTex, compProg, "u_baseAvgNight")
-        bindTex(10, noiseTex, compProg, "u_noise")
-
-        GLES30.glUniform1i(loc(compProg, "u_hasTwin"), if (hasTwin) 1 else 0)
-        GLES30.glUniform1i(loc(compProg, "u_hasNightTwin"), if (hasNightTwin) 1 else 0)
-        GLES30.glUniform1i(loc(compProg, "u_hasBaseNight"), if (hasBaseNight) 1 else 0)
-        GLES30.glUniform1i(loc(compProg, "u_hasDepth"), if (hasDepthMap) 1 else 0)
-        GLES30.glUniform1i(loc(compProg, "u_depthOcclusion"), if (st.depthOcclusion) 1 else 0)
-        GLES30.glUniform2f(loc(compProg, "u_resolution"), surfaceWidth.toFloat(), surfaceHeight.toFloat())
-        GLES30.glUniform2f(loc(compProg, "u_uvScale"), uvMap[0], uvMap[1])
-        GLES30.glUniform2f(loc(compProg, "u_uvOffset"), uvMap[2], uvMap[3])
-        GLES30.glUniform2f(loc(compProg, "u_twinOffset"), twinOffX, twinOffY)
-        GLES30.glUniform1f(loc(compProg, "u_groundSnow"), smoothGround)
-        GLES30.glUniform1f(loc(compProg, "u_nightBlend"), smoothNightBlend)
-        GLES30.glUniform1f(loc(compProg, "u_haze"), st.haze)
-        GLES30.glUniform1f(loc(compProg, "u_frost"), st.frost)
-        GLES30.glUniform1f(loc(compProg, "u_horizon"), st.horizon)
-        GLES30.glUniform1f(loc(compProg, "u_lightingAdapt"), st.lightingAdapt)
-        GLES30.glUniform1i(loc(compProg, "u_splitCompare"), if (st.splitCompare) 1 else 0)
-        GLES30.glUniform1f(loc(compProg, "u_splitPos"), st.splitPos)
-        GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
+        // Pass 3: The snowy scene changes only with the camera, the settings or slow fades, so it is kept in a
+        // texture and redrawn when needed. Only the falling snow is drawn every frame.
+        val sceneDue = scenePending || !sceneReady || st != lastSceneState || nowNs - lastSceneNs >= 100_000_000L
+        if (sceneDue) {
+            renderScene(st, uvMap)
+            sceneReady = true
+            lastSceneNs = nowNs
+            lastSceneState = st
+        }
+        scenePending = maskChanged && !sceneDue
+        GLES30.glUseProgram(blitProg)
+        bindTex(0, sceneTex, blitProg, "u_tex")
+        drawTo(0, surfaceWidth, surfaceHeight)
 
         // Pass 4: 3,200 tumbling, wind-swirled, 3D-occluded & locally light-cone-lit instanced snowflakes
         if (st.snowfall > 0.005f) {
@@ -742,6 +748,40 @@ class SnowRenderer(
         }
 
         onAmbientUpdate?.invoke(st.wind, abs(gustVelocity))
+    }
+
+    private fun renderScene(st: SnowState, uvMap: FloatArray) {
+        GLES30.glUseProgram(compProg)
+        bindTex(0, sourceTex, compProg, "u_video")
+        bindTex(1, maskTex, compProg, "u_motion")
+        bindTex(2, snowTwinTex, compProg, "u_snowTwin")
+        bindTex(3, snowTwinNightTex, compProg, "u_snowTwinNight")
+        bindTex(4, baseSnapTex, compProg, "u_baseSnap")
+        bindTex(5, skyTex, compProg, "u_sky")
+        bindTex(6, baseSnapNightTex, compProg, "u_baseSnapNight")
+        bindTex(7, liveAvgTex, compProg, "u_liveAvg")
+        bindTex(8, baseAvgTex, compProg, "u_baseAvg")
+        bindTex(9, baseAvgNightTex, compProg, "u_baseAvgNight")
+        bindTex(10, noiseTex, compProg, "u_noise")
+
+        GLES30.glUniform1i(loc(compProg, "u_hasTwin"), if (hasTwin) 1 else 0)
+        GLES30.glUniform1i(loc(compProg, "u_hasNightTwin"), if (hasNightTwin) 1 else 0)
+        GLES30.glUniform1i(loc(compProg, "u_hasBaseNight"), if (hasBaseNight) 1 else 0)
+        GLES30.glUniform1i(loc(compProg, "u_hasDepth"), if (hasDepthMap) 1 else 0)
+        GLES30.glUniform1i(loc(compProg, "u_depthOcclusion"), if (st.depthOcclusion) 1 else 0)
+        GLES30.glUniform2f(loc(compProg, "u_resolution"), surfaceWidth.toFloat(), surfaceHeight.toFloat())
+        GLES30.glUniform2f(loc(compProg, "u_uvScale"), uvMap[0], uvMap[1])
+        GLES30.glUniform2f(loc(compProg, "u_uvOffset"), uvMap[2], uvMap[3])
+        GLES30.glUniform2f(loc(compProg, "u_twinOffset"), twinOffX, twinOffY)
+        GLES30.glUniform1f(loc(compProg, "u_groundSnow"), smoothGround)
+        GLES30.glUniform1f(loc(compProg, "u_nightBlend"), smoothNightBlend)
+        GLES30.glUniform1f(loc(compProg, "u_haze"), st.haze)
+        GLES30.glUniform1f(loc(compProg, "u_frost"), st.frost)
+        GLES30.glUniform1f(loc(compProg, "u_horizon"), st.horizon)
+        GLES30.glUniform1f(loc(compProg, "u_lightingAdapt"), st.lightingAdapt)
+        GLES30.glUniform1i(loc(compProg, "u_splitCompare"), if (st.splitCompare) 1 else 0)
+        GLES30.glUniform1f(loc(compProg, "u_splitPos"), st.splitPos)
+        drawTo(sceneFbo, surfaceWidth, surfaceHeight)
     }
 
     private fun runAmbientAndAlignmentPass(st: SnowState) {
