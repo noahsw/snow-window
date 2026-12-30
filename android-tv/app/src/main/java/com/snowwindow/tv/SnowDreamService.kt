@@ -53,9 +53,8 @@ class SnowDreamService : DreamService() {
         rtspPlayer = player
         setContentView(view)
 
-        vault.loadTapoConfig()?.takeIf { it.host.isNotBlank() }?.let { cfg ->
-            player.connect(cfg)
-            snowRenderer.updateState(savedState.copy(source = "tapo"))
+        if (savedState.source == "tapo") {
+            vault.loadTapoConfig()?.takeIf { it.host.isNotBlank() }?.let { player.connect(it) }
         }
     }
 

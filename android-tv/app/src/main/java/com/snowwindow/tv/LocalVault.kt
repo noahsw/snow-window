@@ -109,7 +109,7 @@ class LocalVault(private val dir: File) {
             val schemaVersion = raw.optInt("schemaVersion", 1)
             if (schemaVersion < SnowState.CURRENT_SCHEMA_VERSION) {
                 val hasCustomTwin = File(dir, "snow-twin.img").exists() || File(dir, "snow-twin-night.img").exists()
-                val migrated = SnowState.migrateLegacyState(loaded, schemaVersion, hasCustomTwin)
+                val migrated = SnowState.migrateLegacyState(loaded, schemaVersion, hasCustomTwin, readAll().containsKey("tapo_cfg"))
                 saveState(migrated)
                 migrated
             } else {

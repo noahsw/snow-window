@@ -2,8 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-<title>Snow Window TV — Setup &amp; Remote</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Snow Window</title>
 <style>
   :root {
     --bg: #0D1117;
@@ -23,7 +23,7 @@
     background: radial-gradient(circle at top center, #182332 0%, #0D1117 65%);
     color: var(--ink);
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    font-size: 14px;
+    font-size: 15px;
   }
   .shell { max-width: 460px; margin: 0 auto; padding: 18px 16px 40px; display: flex; flex-direction: column; gap: 16px; }
   header { display: flex; align-items: center; justify-content: space-between; }
@@ -32,11 +32,6 @@
   .badge { padding: 5px 10px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); font-size: 11px; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
   .dot { width: 7px; height: 7px; border-radius: 999px; background: var(--ok); }
   .dot.warn { background: var(--warn); }
-  .tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; padding: 4px; border-radius: 13px; background: rgba(255,255,255,0.04); border: 1px solid var(--border); }
-  .tab { appearance: none; border: none; background: transparent; color: var(--muted); padding: 9px 6px; border-radius: 9px; font-size: 12.5px; font-weight: 600; cursor: pointer; }
-  .tab.active { background: var(--surface-hi); color: var(--ink); }
-  .pane { display: none; flex-direction: column; gap: 14px; }
-  .pane.active { display: flex; }
   .card { padding: 15px; border-radius: 16px; background: rgba(255,255,255,0.04); border: 1px solid var(--border); display: flex; flex-direction: column; gap: 12px; }
   .label { font-size: 10.5px; letter-spacing: 0.11em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
   .presets { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
@@ -56,7 +51,7 @@
   input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 22px; height: 22px; border-radius: 999px; background: var(--ink); border: 2px solid #0D1117; }
   input[type="text"], input[type="password"], input[type="number"], select {
     width: 100%; padding: 10px 11px; border-radius: 10px; border: 1px solid var(--border);
-    background: rgba(255,255,255,0.06); color: var(--ink); font-size: 13.5px; outline: none;
+    background: rgba(255,255,255,0.06); color: var(--ink); font-size: 16px; outline: none;
   }
   select option { background: #131A24; color: var(--ink); }
   .field { display: flex; flex-direction: column; gap: 4px; }
@@ -72,6 +67,35 @@
   .pill.ok { border-color: rgba(104,200,149,0.35); background: rgba(104,200,149,0.12); color: #CBEFD9; }
   .radio-row { display: flex; gap: 8px; padding: 10px; border-radius: 10px; border: 1px solid var(--border); background: rgba(255,255,255,0.03); align-items: flex-start; font-size: 12px; cursor: pointer; }
   .radio-row input { margin-top: 2px; accent-color: var(--amber); }
+  .view { display: flex; flex-direction: column; gap: 14px; }
+  h2 { margin: 0; font-family: Georgia, serif; font-weight: 400; font-size: 22px; line-height: 1.2; }
+  p { margin: 0; line-height: 1.5; color: var(--muted); }
+  .lead { color: var(--ink); font-size: 16px; line-height: 1.45; }
+  .steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; font-size: 12px; color: var(--muted); }
+  .steps li { border-top: 3px solid var(--border); padding-top: 6px; }
+  .steps li.done, .steps li.now { border-color: var(--amber); }
+  .steps li.now { color: var(--ink); font-weight: 600; }
+  .choice { appearance: none; width: 100%; text-align: left; padding: 15px; border-radius: 14px; border: 1px solid var(--border); background: var(--surface); color: var(--ink); font: inherit; cursor: pointer; }
+  .choice span { display: block; margin-top: 3px; font-size: 13px; color: var(--muted); }
+  .btn { min-height: 46px; font-size: 15px; }
+  .btn.small { min-height: 34px; padding: 5px 11px; font-size: 13px; }
+  .preset { min-height: 50px; font-size: 15px; }
+  .linkbtn { appearance: none; border: none; background: none; color: var(--amber); font: inherit; font-size: 14px; padding: 8px 0; cursor: pointer; text-align: left; }
+  .switch { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 16px; cursor: pointer; }
+  .switch input[type="checkbox"] { width: 24px; height: 24px; accent-color: var(--amber); }
+  .field label, .callout, .radio-row { font-size: 13.5px; }
+  details { border-radius: 16px; background: rgba(255,255,255,0.04); border: 1px solid var(--border); }
+  details > summary { padding: 15px; cursor: pointer; font-size: 15px; font-weight: 600; }
+  details > .inner { padding: 0 15px 15px; display: flex; flex-direction: column; gap: 12px; }
+  details.help { background: none; border: none; }
+  details.help > summary { padding: 0; font-size: 14px; font-weight: 400; color: var(--amber); }
+  details.help > .inner { padding: 10px 0 0; }
+  input[type="time"] { padding: 9px 10px; border-radius: 10px; border: 1px solid var(--border); background: rgba(255,255,255,0.06); color: var(--ink); font-size: 16px; color-scheme: dark; }
+  .spin { width: 22px; height: 22px; border-radius: 50%; border: 3px solid var(--border); border-top-color: var(--amber); animation: spin 1s linear infinite; flex: none; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 6s; } }
+  textarea { width: 100%; min-height: 150px; border-radius: 10px; border: 1px solid var(--border); background: rgba(0,0,0,0.3); color: var(--muted); font: 12px ui-monospace, Menlo, monospace; padding: 10px; }
+  :focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
   .hidden { display: none !important; }
   .link { color: var(--amber); font-size: 12px; text-decoration: none; }
 </style>
@@ -79,209 +103,194 @@
 <body>
 <main class="shell">
   <header>
-    <div>
-      <h1>Snow Window TV</h1>
-      <div class="sub">Direct Sony TV Control &amp; Setup</div>
-    </div>
-    <div class="badge"><span class="dot" id="connDot"></span><span id="connText">Connecting</span></div>
+    <h1>Snow Window</h1>
+    <div class="badge"><span class="dot warn" id="connDot"></span><span id="connText">Connecting</span></div>
   </header>
 
   <section class="card hidden" id="pinCard">
-    <div class="label">TV Pairing PIN</div>
+    <h2>Connect to your TV</h2>
     <div class="field">
-      <label for="pinInput">Enter the 4-digit PIN displayed on your Sony TV</label>
-      <input id="pinInput" type="number" inputmode="numeric" placeholder="e.g. 4821" />
+      <label for="pinInput">Press Down on the TV remote, then type the 4-digit PIN it shows</label>
+      <input id="pinInput" type="text" inputmode="numeric" maxlength="4" autocomplete="off" />
     </div>
-    <div class="callout warn hidden" id="pinErr"></div>
-    <button class="btn primary" id="savePinBtn" type="button">Pair With TV</button>
+    <div class="callout warn hidden" id="pinErr" role="alert"></div>
+    <button class="btn primary" id="savePinBtn" type="button">Connect</button>
   </section>
 
-  <nav class="tabs">
-    <button class="tab active" data-tab="remote" type="button">Remote</button>
-    <button class="tab" data-tab="camera" type="button">Tapo C120</button>
-    <button class="tab" data-tab="twin" type="button">Snow Twin</button>
-  </nav>
+  <!-- Setup: scan (already done by arriving here), choose a view, make it snow -->
+  <section class="view hidden" id="setupView">
+    <ol class="steps">
+      <li class="done">1. Scan the code</li>
+      <li id="stepView">2. Choose your view</li>
+      <li id="stepSnow">3. Make it snow</li>
+    </ol>
 
-  <!-- Tab 1: Remote -->
-  <section class="pane active" data-pane="remote">
+    <div class="card" data-setup="choose">
+      <h2>What should your window show?</h2>
+      <button class="choice" id="chooseCamera" type="button"><strong>My own yard</strong><span>From a camera on your Wi-Fi</span></button>
+      <button class="choice" id="chooseDemo" type="button"><strong>The demo yard</strong><span>Nothing to set up. You can add a camera later.</span></button>
+    </div>
+
+    <form class="card hidden" data-setup="camera" id="camForm">
+      <h2>Connect your camera</h2>
+      <div class="field"><label for="camHost">Camera address</label><input id="camHost" type="text" inputmode="url" placeholder="192.168.1.120" autocomplete="off" autocapitalize="off" spellcheck="false" /></div>
+      <div class="field"><label for="camUser">Camera user name</label><input id="camUser" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" /></div>
+      <div class="field"><label for="camPass">Camera password</label><input id="camPass" type="password" autocomplete="off" /></div>
+      <details class="help"><summary>Where do I find these?</summary><div class="inner">
+        <p>In the Tapo app, open your camera's settings. The address is under <strong>Device Info</strong>. Make a user name and password under <strong>Advanced Settings → Camera Account</strong>. They are separate from the ones you sign in to the app with.</p>
+        <p>Only Tapo cameras work for now.</p>
+      </div></details>
+      <div class="callout hidden" id="camMsg" role="status"></div>
+      <button class="btn primary" id="camConnectBtn" type="submit">Connect</button>
+      <button class="linkbtn" id="camBack" type="button">Back</button>
+    </form>
+
+    <div class="card hidden" data-setup="snow">
+      <h2>Make it snow</h2>
+      <div class="snap-box"><img id="setupSnap" alt="What your camera sees now" /></div>
+      <p id="snowIntro">An AI service paints snow onto this picture of your yard. It costs about 15 cents, once, on your own Google or OpenAI account.</p>
+      <div id="setupKeyWrap" class="field">
+        <label for="setupKey">Your Gemini or OpenAI key</label>
+        <input id="setupKey" type="password" autocomplete="off" spellcheck="false" />
+        <a class="link" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Get a Gemini key (needs billing turned on)</a>
+        <label class="radio-row" style="margin-top:6px"><input id="setupKeep" type="checkbox" checked /><span>Keep the key on this TV, so it can make the matching night or day picture by itself when the light changes.</span></label>
+      </div>
+      <div class="callout warn hidden" id="makeErr" role="alert"></div>
+      <button class="btn primary" id="makeBtn" type="button">Make it snow</button>
+      <button class="linkbtn" id="snowSkip" type="button">Not now, just show falling snow</button>
+    </div>
+
+    <div class="card hidden" data-setup="working">
+      <div style="display:flex;gap:12px;align-items:center"><div class="spin"></div><div class="lead" id="makeMsg" role="status"></div></div>
+      <p>You can put your phone down. The TV will finish by itself.</p>
+    </div>
+    <button class="linkbtn hidden" id="setupCancel" type="button">Cancel</button>
+  </section>
+
+  <!-- Everyday -->
+  <section class="view hidden" id="homeView">
+    <div class="callout warn hidden" id="homeAlert" role="status"></div>
+
     <div class="card">
-      <div class="label">Atmosphere</div>
+      <label class="switch" for="eveningChk"><h2>Let the evening run itself</h2><input id="eveningChk" type="checkbox" /></label>
+      <p class="lead" id="eveningText"></p>
+      <button class="btn hidden" id="resumeBtn" type="button">Go back to the evening now</button>
+      <div class="switch" id="bedRow"><label for="bedInput">White yard by</label><input id="bedInput" type="time" step="300" /></div>
+    </div>
+
+    <div class="card">
+      <h2>Or pick a scene</h2>
       <div class="presets" id="presets"></div>
-      <button class="btn primary" id="gustBtn" type="button">Send Wind Gust</button>
+      <button class="btn" id="gustBtn" type="button">Send a gust of wind</button>
+      <label class="switch" for="soundChk">Wind and fireplace sounds<input id="soundChk" type="checkbox" /></label>
     </div>
 
     <div class="card">
-      <div class="label">Fine Tuning</div>
-      <div class="sl-row"><div class="sl-head"><span>Ground Snow</span><span class="sl-val" id="vGround">78%</span></div><input id="sGround" type="range" min="0" max="1" step="0.01" value="0.78" /></div>
-      <div class="sl-row"><div class="sl-head"><span>Falling Snow</span><span class="sl-val" id="vFall">62%</span></div><input id="sFall" type="range" min="0" max="1" step="0.01" value="0.62" /></div>
-      <div class="sl-row"><div class="sl-head"><span>Wind</span><span class="sl-val" id="vWind">+32%</span></div><input id="sWind" type="range" min="-1" max="1" step="0.02" value="0.32" /></div>
-      <div class="sl-row"><div class="sl-head"><span>Window Frost</span><span class="sl-val" id="vFrost">28%</span></div><input id="sFrost" type="range" min="0" max="1" step="0.01" value="0.28" /></div>
-      <div class="sl-row"><div class="sl-head"><span>Winter Haze</span><span class="sl-val" id="vHaze">34%</span></div><input id="sHaze" type="range" min="0" max="1" step="0.01" value="0.34" /></div>
-      <div class="sl-row"><div class="sl-head"><span>Lighting Match</span><span class="sl-val" id="vLight">45%</span></div><input id="sLight" type="range" min="0" max="1" step="0.01" value="0.45" /></div>
-      <div class="sl-row"><div class="sl-head"><span>Motion Cutout</span><span class="sl-val" id="vMotion">65%</span></div><input id="sMotion" type="range" min="0" max="1" step="0.01" value="0.65" /></div>
+      <h2>Your view</h2>
+      <p id="viewText"></p>
+      <button class="btn primary hidden" id="paintBtn" type="button">Make it snow</button>
+      <button class="btn hidden" id="movedBtn" type="button">I moved the camera</button>
+      <button class="btn" id="changeViewBtn" type="button">Change camera or view</button>
     </div>
 
-    <div class="card">
-      <div class="label">Display, Lighting &amp; Sound</div>
-      <div class="row3">
-        <button class="btn" data-night="auto" type="button">Auto</button>
-        <button class="btn" data-night="day" type="button">Day</button>
-        <button class="btn" data-night="night" type="button">Night</button>
-      </div>
-      <div class="row">
-        <button class="btn" id="buildupBtn" type="button">Buildup Off</button>
-        <button class="btn" id="splitBtn" type="button">Before / After</button>
-      </div>
-      <button class="btn" id="audioBtn" type="button">Sound Off</button>
-      <div class="sl-row"><div class="sl-head"><span>Wind Volume</span><span class="sl-val" id="vWindVol">55%</span></div><input id="sWindVol" type="range" min="0" max="1" step="0.01" value="0.55" /></div>
-      <div class="sl-row"><div class="sl-head"><span>Fireplace Volume</span><span class="sl-val" id="vFireVol">35%</span></div><input id="sFireVol" type="range" min="0" max="1" step="0.01" value="0.35" /></div>
-    </div>
-  </section>
+    <details id="advanced">
+      <summary>Advanced</summary>
+      <div class="inner">
+        <details><summary>Fine tuning</summary><div class="inner">
+          <p>Moving a slider holds that look until the next evening begins.</p>
+          <div class="sl-row"><div class="sl-head"><label for="sGround">Snow on the ground</label><span class="sl-val" id="vGround"></span></div><input id="sGround" type="range" min="0" max="1" step="0.01" /></div>
+          <div class="sl-row"><div class="sl-head"><label for="sFall">Falling snow</label><span class="sl-val" id="vFall"></span></div><input id="sFall" type="range" min="0" max="1" step="0.01" /></div>
+          <div class="sl-row"><div class="sl-head"><label for="sWind">Wind</label><span class="sl-val" id="vWind"></span></div><input id="sWind" type="range" min="-1" max="1" step="0.02" /></div>
+          <div class="sl-row"><div class="sl-head"><label for="sFlake">Flake size</label><span class="sl-val" id="vFlake"></span></div><input id="sFlake" type="range" min="0" max="1" step="0.01" /></div>
+          <div class="sl-row"><div class="sl-head"><label for="sFrost">Frost on the glass</label><span class="sl-val" id="vFrost"></span></div><input id="sFrost" type="range" min="0" max="1" step="0.01" /></div>
+          <div class="sl-row"><div class="sl-head"><label for="sHaze">Mist</label><span class="sl-val" id="vHaze"></span></div><input id="sHaze" type="range" min="0" max="1" step="0.01" /></div>
+          <div class="sl-row"><div class="sl-head"><label for="sLight">Match the real light</label><span class="sl-val" id="vLight"></span></div><input id="sLight" type="range" min="0" max="1" step="0.01" /></div>
+          <div class="sl-row"><div class="sl-head"><label for="sMotion">Show moving things</label><span class="sl-val" id="vMotion"></span></div><input id="sMotion" type="range" min="0" max="1" step="0.01" /></div>
+          <div class="sl-row"><div class="sl-head"><label for="sWindVol">Wind volume</label><span class="sl-val" id="vWindVol"></span></div><input id="sWindVol" type="range" min="0" max="1" step="0.01" /></div>
+          <div class="sl-row"><div class="sl-head"><label for="sFireVol">Fireplace volume</label><span class="sl-val" id="vFireVol"></span></div><input id="sFireVol" type="range" min="0" max="1" step="0.01" /></div>
+          <button class="btn" id="keepLookBtn" type="button">Use this as the evening's full snow</button>
+          <p id="keepLookMsg" class="hidden" role="status"></p>
+        </div></details>
 
-  <!-- Tab 2: Tapo C120 -->
-  <section class="pane" data-pane="camera">
-    <div class="card">
-      <div class="label">TP-Link Tapo C120 (Hardware RTSP)</div>
-      <div class="callout" id="camStatus">Using built-in Demo Backyard until connected.</div>
-      <div class="callout hidden" id="alignStatus"></div>
-      <div class="row">
-        <div class="field"><label for="camHost">Camera IP</label><input id="camHost" type="text" placeholder="192.168.1.120" /></div>
-        <div class="field"><label for="camStream">Quality</label><select id="camStream"><option value="stream1">2K+ (stream1)</option><option value="stream2">Sub (stream2)</option></select></div>
-      </div>
-      <div class="row">
-        <div class="field"><label for="camUser">Camera Account User</label><input id="camUser" type="text" placeholder="tapo_snow" autocomplete="off" /></div>
-        <div class="field"><label for="camPass">Password</label><input id="camPass" type="password" placeholder="••••••••" autocomplete="off" /></div>
-      </div>
-      <label class="radio-row"><input id="camFallback" type="checkbox" checked /><span><strong>Auto-fallback to stream2</strong><br/><span style="color:var(--muted);">Prevents dual Sony TVs from kicking each other off.</span></span></label>
-      <div class="row">
-        <button class="btn primary" id="camConnectBtn" type="button">Connect Tapo</button>
-        <button class="btn" id="camDisconnectBtn" type="button">Use Demo</button>
-      </div>
-      <div class="callout">
-        <strong>In the Tapo app:</strong> Camera Settings → <strong>Advanced Settings → Camera Account</strong>. Use a local <strong>Camera Account</strong> (not your TP-Link email, and avoid <code>@</code> in the password), and copy the IP from <strong>Device Info</strong>.
-      </div>
-    </div>
-  </section>
-
-  <!-- Tab 3: AI Snow Twin -->
-  <section class="pane" data-pane="twin">
-    <div class="card">
-      <div class="head-row">
-        <div class="label">1. Live &amp; Generated Snow Twin</div>
-        <span class="pill" id="twinPreviewBadge">Not generated yet</span>
-      </div>
-      <div class="field">
-        <label>Live Camera Frame</label>
-        <div class="snap-box"><img id="snapImg" alt="Camera snapshot" /></div>
-      </div>
-      <div class="row">
-        <button class="btn" id="retakeBtn" type="button">Refresh Frame</button>
-        <a class="btn" id="dlSnapBtn" download="snow-window-snapshot.jpg">Download</a>
-      </div>
-      <div class="field" style="margin-top:2px;">
-        <div class="head-row">
-          <label>Generated Snow Twin</label>
-          <div style="display:flex;gap:6px;">
-            <button class="btn active" data-preview-slot="day" type="button" style="padding:4px 10px;font-size:11px;">Day</button>
-            <button class="btn" data-preview-slot="night" type="button" style="padding:4px 10px;font-size:11px;">Night</button>
+        <details><summary>Evening and light</summary><div class="inner">
+          <div class="switch"><label for="startInput">Evening starts at</label><input id="startInput" type="time" step="300" /></div>
+          <button class="btn small" id="duskBtn" type="button">Start at dusk</button>
+          <p id="startText"></p>
+          <div class="label">Day or night picture</div>
+          <div class="row3">
+            <button class="btn" data-night="auto" type="button">Automatic</button>
+            <button class="btn" data-night="day" type="button">Day</button>
+            <button class="btn" data-night="night" type="button">Night</button>
           </div>
-        </div>
-        <div class="snap-box">
-          <img id="twinPreviewImg" alt="Generated Snow Twin preview" class="hidden" />
-          <div class="snap-empty" id="twinPreviewEmpty">
-            <strong id="twinEmptyTitle">No custom Day twin yet</strong>
-            <span>Generate one below to see the exact image your TV blends in real time.</span>
+          <button class="btn" id="splitBtn" type="button">Show before and after on TV</button>
+        </div></details>
+
+        <details id="picturesPanel"><summary>Snowy pictures</summary><div class="inner">
+          <div class="head-row"><div class="label">Camera now</div><button class="btn small" id="retakeBtn" type="button">Refresh</button></div>
+          <div class="snap-box"><img id="snapImg" alt="What your camera sees now" /></div>
+          <div class="head-row">
+            <div class="label">Snowy picture</div>
+            <div style="display:flex;gap:6px;">
+              <button class="btn small active" data-preview-slot="day" type="button">Day</button>
+              <button class="btn small" data-preview-slot="night" type="button">Night</button>
+            </div>
           </div>
-        </div>
-      </div>
-      <div class="callout" id="twinSlotSummary">Day: Not generated · Night: Not generated</div>
-      <button class="btn" id="twinCompareBtn" type="button">Compare Before / After on TV</button>
-    </div>
+          <div class="snap-box">
+            <img id="twinPreviewImg" alt="Snowy picture" class="hidden" />
+            <div class="snap-empty" id="twinPreviewEmpty"><strong id="twinEmptyTitle"></strong></div>
+          </div>
+          <div class="callout" id="twinSlotSummary"></div>
+          <div class="row">
+            <div class="field"><label for="slotSel">Redo which picture</label>
+              <select id="slotSel"><option value="auto" selected>Matching the light now</option><option value="day">Day</option><option value="night">Night</option></select></div>
+            <div class="field"><label for="depthSel">Snow on the ground</label>
+              <select id="depthSel"><option value="light">Light dusting</option><option value="cozy" selected>Thick blanket</option><option value="deep">Buried</option></select></div>
+          </div>
+          <button class="btn primary" id="genTwinBtn" type="button">Redo this picture (about 5 cents)</button>
+          <label class="btn" style="display:flex;align-items:center;justify-content:center;">Upload a snowy picture<input id="uploadInput" type="file" accept="image/*" class="hidden" /></label>
+          <button class="btn" id="copyPromptBtn" type="button">Copy the instructions for another AI tool</button>
+          <a class="btn" id="dlSnapBtn" download="snow-window-snapshot.jpg">Download the camera picture</a>
+          <div class="callout hidden" id="twinMsg" role="status"></div>
+          <label class="radio-row"><input id="autoCaptureChk" type="checkbox" /><span>Make a missing day or night picture by itself, after 5 minutes of steady light. It stops after 2 pictures.</span></label>
+          <button class="btn" id="resetTwinBtn" type="button">Delete the snowy pictures</button>
+        </div></details>
 
-    <div class="card">
-      <div class="label">2. Generate Day or Night Snow Twin</div>
-      <div class="row">
-        <div class="field">
-          <label for="slotSel">Twin Slot</label>
-          <select id="slotSel">
-            <option value="auto" selected>Auto (Match Current Light)</option>
-            <option value="day">Day Twin</option>
-            <option value="night">Night Twin</option>
-          </select>
-        </div>
-        <div class="field">
-          <label for="depthSel">Snow Depth</label>
-          <select id="depthSel">
-            <option value="light">Light Dusting</option>
-            <option value="cozy" selected>Cozy Blanket</option>
-            <option value="deep">Deep Blizzard</option>
-          </select>
-        </div>
-      </div>
-      <div class="callout hidden" id="keySavedBox"></div>
-      <div id="keyEntryWrap" style="display:flex;flex-direction:column;gap:10px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;">
-          <span style="font-size:12px;color:var(--muted);">Gemini or OpenAI Key</span>
-          <a class="link" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Free Gemini key →</a>
-        </div>
-        <input id="apiKeyInput" type="password" placeholder="Paste AIza… or sk-…" autocomplete="off" spellcheck="false" />
-        <label class="radio-row"><input type="radio" name="saveMode" value="ram" checked /><span><strong>Use once &amp; forget (RAM only)</strong><br/><span style="color:var(--muted);">Discarded immediately after creating your 1 image.</span></span></label>
-        <label class="radio-row"><input type="radio" name="saveMode" value="vault" /><span><strong>Save encrypted on TV</strong><br/><span style="color:var(--muted);">AES-256-GCM inside TV app storage.</span></span></label>
-      </div>
-      <button class="btn primary" id="genTwinBtn" type="button">Generate Snow Twin (~15s)</button>
-      <div class="callout hidden" id="twinMsg"></div>
-      <div class="row">
-        <button class="btn" id="forgetKeyBtn" type="button">Forget Saved Key</button>
-        <button class="btn" id="resetTwinBtn" type="button">Use Demo Twins</button>
-      </div>
-    </div>
+        <details id="depthPanel"><summary>Depth picture</summary><div class="inner">
+          <p>Shows the app what is near and far, so distant snow falls behind trees and roofs. White is close.</p>
+          <div class="snap-box">
+            <img id="depthPreviewImg" alt="Depth picture" class="hidden" />
+            <div class="snap-empty" id="depthPreviewEmpty"><strong>No depth picture yet</strong></div>
+          </div>
+          <label class="radio-row"><input id="depthOccChk" type="checkbox" /><span>Let distant snow fall behind things</span></label>
+          <div class="row">
+            <button class="btn" id="genDepthBtn" type="button">Redo (about 3 cents)</button>
+            <button class="btn" id="clearDepthBtn" type="button">Delete</button>
+          </div>
+          <div class="callout hidden" id="depthMsg" role="status"></div>
+        </div></details>
 
-    <div class="card">
-      <div class="head-row">
-        <div class="label">3D Depth Map (Falling Snow Occlusion)</div>
-        <span class="pill" id="depthBadge">Optional</span>
-      </div>
-      <div class="snap-box">
-        <img id="depthPreviewImg" alt="3D Depth Map preview" class="hidden" />
-        <div class="snap-empty" id="depthPreviewEmpty">
-          <strong>No depth map yet</strong>
-          <span>Lets distant snow fall behind trees, houses &amp; railings while close flakes drift in front.</span>
-        </div>
-      </div>
-      <label class="radio-row">
-        <input id="depthOccChk" type="checkbox" checked />
-        <span>
-          <strong>Enable 3D depth occlusion</strong><br />
-          <span style="color:var(--muted);">Uses your Nano Banana 3 grayscale depth map (white = close, black = far sky).</span>
-        </span>
-      </label>
-      <div class="row">
-        <button class="btn primary" id="genDepthBtn" type="button">Generate 3D Depth Map (~3¢)</button>
-        <button class="btn" id="clearDepthBtn" type="button">Clear Depth</button>
-      </div>
-      <div class="callout hidden" id="depthMsg"></div>
-    </div>
+        <details><summary>AI key</summary><div class="inner">
+          <div class="callout" id="keySavedBox"></div>
+          <div class="field"><label for="apiKeyInput">Gemini or OpenAI key</label><input id="apiKeyInput" type="password" autocomplete="off" spellcheck="false" /></div>
+          <label class="radio-row"><input id="keepKeyChk" type="checkbox" /><span>Keep it on this TV. Otherwise it is used once for the next picture you make here, then forgotten.</span></label>
+          <button class="btn" id="saveKeyBtn" type="button">Save key</button>
+          <button class="btn" id="forgetKeyBtn" type="button">Forget the saved key</button>
+        </div></details>
 
-    <div class="card">
-      <div class="label">Optional Auto-Capture (Hard-Capped)</div>
-      <label class="radio-row">
-        <input id="autoCaptureChk" type="checkbox" />
-        <span>
-          <strong>Auto-capture missing Day/Night twin</strong><br />
-          <span style="color:var(--muted);">If a key is saved on TV, automatically captures whichever slot (Day or Night) is still missing after 5 min of steady lighting. Hard cap: max 2 images total (~5¢ each), then stops forever.</span>
-        </span>
-      </label>
-      <div class="callout" id="autoCaptureStatus">Day: Not generated · Night: Not generated (0/2 auto calls used)</div>
-    </div>
+        <details><summary>Camera connection</summary><div class="inner">
+          <div class="callout" id="camStatus"></div>
+          <div class="callout hidden" id="alignStatus"></div>
+          <div class="field"><label for="camStream">Video quality</label><select id="camStream"><option value="stream1">Full (stream1)</option><option value="stream2">Low (stream2)</option></select></div>
+          <label class="radio-row"><input id="camFallback" type="checkbox" checked /><span>Switch to low quality if full keeps failing. This helps when two TVs share a camera.</span></label>
+          <button class="btn" id="camApplyBtn" type="button">Reconnect with these settings</button>
+        </div></details>
 
-    <div class="card">
-      <div class="label">Free Manual Mode (No Key)</div>
-      <button class="btn" id="copyPromptBtn" type="button">Copy Pixel-Locked Prompt</button>
-      <label class="btn" style="display:block;">
-        Upload Snowy Twin From Phone
-        <input id="uploadInput" type="file" accept="image/*" class="hidden" />
-      </label>
-    </div>
+        <details id="diagPanel"><summary>Troubleshooting details</summary><div class="inner">
+          <textarea id="diagText" readonly aria-label="Troubleshooting details"></textarea>
+          <button class="btn" id="copyDiagBtn" type="button">Copy</button>
+        </div></details>
+      </div>
+    </details>
   </section>
 </main>
 
@@ -296,439 +305,507 @@ const PRESETS = [
 const PROMPT = "Exact pixel-aligned winter transformation of the attached photo from the identical camera angle, lens, and object positions. Heavily blanket every visible house roof, pitched roofline, gable, eaves, porch roof, chimney cap, window ledge/sill, shed roof, fence top, deck railing, lawn, and walkway in cozy, thick, softly drifted white snow with cool slate-blue shadows. Load every tree canopy, evergreen bough, shrub, hedge, and tree branch with generous clings of natural white snow. Keep every structure, window, tree trunk, and object in its exact original pixel position. Soft overcast winter daylight. Do NOT draw falling snowflakes in the air, no text, no timestamps, no watermarks.";
 
 const $ = (id) => document.getElementById(id);
+const show = (id, on) => $(id).classList.toggle('hidden', !on);
 const urlPin = new URLSearchParams(location.search).get('pin') || '';
-let pin = urlPin || sessionStorage.getItem('snow_pin') || '';
-if (urlPin) sessionStorage.setItem('snow_pin', urlPin);
+let pin = urlPin || localStorage.getItem('snow_pin') || '';
+if (urlPin) localStorage.setItem('snow_pin', urlPin);
 
-let state = {};
+let state = null;
+let cam = { status: 'disconnected' };
+let make = { step: 'idle' };
+let align = null;
 let secretInfo = { anyConfigured: false };
-let twinStatus = { hasDayTwin: false, hasNightTwin: false, hasDepthMap: false, depthUpdatedAt: 0, depthOcclusion: true, detectedSlot: 'day', autoCaptureTwins: false, autoCaptureCount: 0, autoCaptureLimit: 2 };
+let twin = { hasDayTwin: false, hasNightTwin: false, hasDepthMap: false };
 let previewSlot = null;
 let debounceTimer = null;
 let sse = null;
+// null: not in setup. Otherwise 'choose' | 'camera' | 'snow'
+let setupStep = null;
+let connectingCamera = false;
+let hostBefore = '';
 
-function headers(extra = {}) {
-  return { 'Content-Type': 'application/json', 'X-Snow-Pin': pin, ...extra };
-}
+const hasPicture = () => !!(twin.hasDayTwin || twin.hasNightTwin);
+const making = () => make.step === 'picture' || make.step === 'depth';
 
 async function api(path, opts = {}) {
-  const reqHeaders = { 'X-Snow-Pin': pin, ...(opts.headers || {}) };
-  const res = await fetch(path, { ...opts, headers: reqHeaders });
+  const init = { method: opts.method || 'GET', headers: { 'X-Snow-Pin': pin } };
+  if (opts.body !== undefined) {
+    init.headers['Content-Type'] = 'application/json';
+    init.body = JSON.stringify(opts.body);
+  }
+  let res;
+  try {
+    res = await fetch(path, init);
+  } catch (e) {
+    connected(false, 'TV not found');
+    throw new Error("Can't reach the TV. Is Snow Window open on it?");
+  }
   const data = await res.json().catch(() => ({}));
   if (res.status === 403 || res.status === 429) {
-    $('pinCard').classList.remove('hidden');
-    $('pinErr').classList.remove('hidden');
-    $('pinErr').textContent = data.error || 'Enter the 4-digit PIN shown on your Sony TV.';
-    $('connDot').className = 'dot warn';
-    $('connText').textContent = res.status === 429 ? 'Locked 60s' : 'PIN needed';
-    throw new Error(data.error || 'PIN error');
+    show('pinCard', true);
+    show('pinErr', !!pin);
+    $('pinErr').textContent = res.status === 429 ? 'Too many tries. Wait a minute, then try again.' : "That PIN doesn't match the one on the TV.";
+    connected(false, 'PIN needed');
+    throw new Error('PIN needed');
   }
-  if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
-  $('pinCard').classList.add('hidden');
-  $('pinErr').classList.add('hidden');
-  $('connDot').className = 'dot';
-  $('connText').textContent = 'Live Sync';
+  if (!res.ok) throw new Error(data.error || 'Something went wrong on the TV.');
+  show('pinCard', false);
+  connected(true, 'Connected');
   return data;
 }
 
+function connected(ok, text) {
+  $('connDot').className = ok ? 'dot' : 'dot warn';
+  $('connText').textContent = text;
+}
+
 const pct = (v) => Math.round((v || 0) * 100) + '%';
-const spct = (v) => { const n = Math.round((v || 0) * 100); return (n > 0 ? '+' : '') + n + '%'; };
+const toTime = (m) => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+const fromTime = (t) => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
+const sayTime = (m) => new Date(2000, 0, 1, Math.floor(m / 60), m % 60).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const setText = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text; };
+const message = (id, text, kind = '') => { $(id).className = 'callout ' + kind; $(id).textContent = text; };
 
-function buildPresets() {
-  const wrap = $('presets');
-  wrap.innerHTML = '';
-  PRESETS.forEach((p, i) => {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'preset' + (i === PRESETS.length - 1 ? ' span2' : '');
-    b.dataset.preset = p.id;
-    b.textContent = p.label;
-    b.onclick = () => sendPatch(p.patch, true);
-    wrap.appendChild(b);
-  });
+function render() {
+  if (!state) return;
+  if (!state.setupDone && !setupStep) setupStep = 'choose';
+  const inSetup = !!setupStep || making();
+  show('setupView', inSetup);
+  show('homeView', !inSetup);
+  if (inSetup) renderSetup(); else renderHome();
 }
 
-function renderAutoCaptureStatus() {
-  const used = Number(twinStatus.autoCaptureCount ?? state.autoCaptureCount ?? 0);
-  const limit = Number(twinStatus.autoCaptureLimit ?? 2);
-  const dayReady = !!twinStatus.hasDayTwin;
-  const nightReady = !!twinStatus.hasNightTwin;
-  const detected = twinStatus.detectedSlot === 'night' ? 'night' : 'day';
-  const dayTxt = dayReady ? 'Ready' : (detected === 'day' ? 'Waiting for steady light' : 'Waiting for daylight');
-  const nightTxt = nightReady ? 'Ready' : (detected === 'night' ? 'Waiting for steady light' : 'Waiting for dark');
-  const box = $('autoCaptureStatus');
-  if (!box) return;
-  box.className = 'callout' + ((dayReady && nightReady) ? ' ok' : '');
-  if (dayReady && nightReady) {
-    box.textContent = 'Day: Ready · Night: Ready (' + used + '/' + limit + ' auto calls used) — Done.';
-  } else if (used >= limit) {
-    box.textContent = 'Day: ' + (dayReady ? 'Ready' : 'Missing') + ' · Night: ' + (nightReady ? 'Ready' : 'Missing') + ' (' + used + '/' + limit + ' limit reached — stopped).';
-  } else if (!state.autoCaptureTwins) {
-    box.textContent = 'Off · Day: ' + (dayReady ? 'Ready' : 'Not generated') + ' · Night: ' + (nightReady ? 'Ready' : 'Not generated') + ' (' + used + '/' + limit + ' auto calls used)';
-  } else if (!secretInfo.anyConfigured) {
-    box.className = 'callout warn';
-    box.textContent = 'Save a Gemini or OpenAI key on TV above to enable Auto-Capture (' + used + '/' + limit + ' used).';
-  } else {
-    box.textContent = 'Day: ' + dayTxt + ' · Night: ' + nightTxt + ' (' + used + '/' + limit + ' auto calls used)';
+/* ---------- Setup ---------- */
+let shownStep = null;
+function renderSetup() {
+  const step = making() ? 'working' : setupStep;
+  document.querySelectorAll('[data-setup]').forEach((el) => el.classList.toggle('hidden', el.dataset.setup !== step));
+  const snowing = step === 'snow' || step === 'working';
+  $('stepView').className = snowing ? 'done' : 'now';
+  $('stepSnow').className = snowing ? 'now' : '';
+  show('setupCancel', state.setupDone && step !== 'working');
+  show('setupKeyWrap', !secretInfo.anyConfigured);
+  setText('snowIntro', hasPicture()
+    ? 'An AI service paints snow onto this new view. That replaces all your old snowy pictures, and costs about 15 cents on your own Google or OpenAI account.'
+    : 'An AI service paints snow onto this picture of your yard. It costs about 15 cents, once, on your own Google or OpenAI account.');
+  setText('snowSkip', hasPicture() ? 'Not now, keep the old picture' : 'Not now, just show falling snow');
+  setText('makeMsg', make.message || '');
+  show('makeErr', make.step === 'error');
+  setText('makeErr', make.message || '');
+  setText('makeBtn', make.step === 'error' ? 'Try again' : 'Make it snow');
+  if (step !== shownStep) {
+    shownStep = step;
+    if (step === 'snow') loadSnapshot('setupSnap');
+    if (step === 'camera') {
+      if (!$('camHost').value) $('camHost').value = cam.host || '';
+      if (!$('camUser').value) $('camUser').value = cam.username || '';
+      $('camPass').placeholder = cam.host ? 'Unchanged' : '';
+    }
+    window.scrollTo(0, 0);
   }
 }
 
-function renderDepthStatus(forceReloadImg = false) {
-  const hasDepth = !!twinStatus.hasDepthMap;
-  const badge = $('depthBadge');
-  const img = $('depthPreviewImg');
-  const empty = $('depthPreviewEmpty');
-  const clearBtn = $('clearDepthBtn');
-  if (badge) {
-    badge.className = 'pill' + (hasDepth ? ' ok' : '');
-    badge.textContent = hasDepth ? 'Active on TV' : 'Optional';
-  }
-  if (clearBtn) clearBtn.disabled = !hasDepth;
-  if (img && empty) {
-    if (hasDepth) {
-      const stamp = twinStatus.depthUpdatedAt || Date.now();
-      const nextUrl = '/api/depth?pin=' + encodeURIComponent(pin) + '&t=' + (forceReloadImg ? Date.now() : stamp);
-      if (forceReloadImg || img.getAttribute('data-url') !== nextUrl) {
-        img.src = nextUrl;
-        img.setAttribute('data-url', nextUrl);
-      }
-      img.classList.remove('hidden');
-      empty.classList.add('hidden');
+function goto(step) {
+  setupStep = step;
+  shownStep = null;
+  render();
+}
+
+async function finishSetup() {
+  if (!state.setupDone) applyServerState(await api('/api/state', { method: 'POST', body: { setupDone: true } }));
+  goto(null);
+}
+
+function onCamera(next) {
+  cam = next;
+  if (connectingCamera) {
+    if (cam.status === 'live') {
+      connectingCamera = false;
+      show('camMsg', false);
+      $('camPass').value = '';
+      $('camConnectBtn').disabled = false;
+      if (hasPicture() && cam.host === hostBefore) return goto(null);
+      // The first frame can take a moment to reach the screen
+      setTimeout(() => loadSnapshot('setupSnap'), 1500);
+      goto('snow');
     } else {
-      img.removeAttribute('src');
-      img.removeAttribute('data-url');
-      img.classList.add('hidden');
-      empty.classList.remove('hidden');
+      const failed = cam.status === 'error' || cam.reconnectAttempt > 0;
+      message('camMsg', cam.message, failed ? 'warn' : '');
+      if (failed) $('camConnectBtn').disabled = false;
     }
   }
+  renderCamera();
+  render();
 }
 
-function renderTwinStatus(ts, forceReloadImg = false) {
-  if (ts && typeof ts === 'object') twinStatus = { ...twinStatus, ...ts };
-  const slot = previewSlot || (twinStatus.detectedSlot === 'night' ? 'night' : 'day');
-  document.querySelectorAll('[data-preview-slot]').forEach((b) => {
-    b.classList.toggle('active', b.dataset.previewSlot === slot);
+function onMake(next) {
+  const was = make.step;
+  make = next;
+  if (make.step === 'done' && (was === 'picture' || was === 'depth')) {
+    setupStep = null;
+    $('setupKey').value = '';
+    refreshSecrets();
+  }
+  if (make.step === 'error' && (was === 'picture' || was === 'depth')) setupStep = 'snow';
+  render();
+}
+
+function connectCamera(extra = {}) {
+  return api('/api/camera/connect', {
+    method: 'POST',
+    body: {
+      host: $('camHost').value.trim() || cam.host || '',
+      username: $('camUser').value.trim() || cam.username || '',
+      password: $('camPass').value,
+      stream: $('camStream').value,
+      autoFallbackSubstream: $('camFallback').checked,
+      ...extra,
+    },
   });
-  const hasSlot = slot === 'night' ? !!twinStatus.hasNightTwin : !!twinStatus.hasDayTwin;
-  const label = slot === 'night' ? 'Night' : 'Day';
-  const badge = $('twinPreviewBadge');
-  badge.className = 'pill' + (hasSlot ? ' ok' : '');
-  badge.textContent = hasSlot ? 'Active on TV' : 'Not generated yet';
-  const img = $('twinPreviewImg');
-  const empty = $('twinPreviewEmpty');
-  if (hasSlot) {
-    const stamp = slot === 'night' ? (twinStatus.nightUpdatedAt || Date.now()) : (twinStatus.dayUpdatedAt || Date.now());
-    const nextUrl = '/api/twin/snow?slot=' + slot + '&pin=' + encodeURIComponent(pin) + '&t=' + (forceReloadImg ? Date.now() : stamp);
-    if (forceReloadImg || img.getAttribute('data-url') !== nextUrl) {
-      img.src = nextUrl;
-      img.setAttribute('data-url', nextUrl);
-    }
-    img.classList.remove('hidden');
-    empty.classList.add('hidden');
-  } else {
-    img.removeAttribute('src');
-    img.removeAttribute('data-url');
-    img.classList.add('hidden');
-    $('twinEmptyTitle').textContent = 'No custom ' + label + ' twin yet';
-    empty.classList.remove('hidden');
-  }
-  const dayReady = !!twinStatus.hasDayTwin;
-  const nightReady = !!twinStatus.hasNightTwin;
-  if (!dayReady && !nightReady) {
-    $('twinSlotSummary').className = 'callout';
-    $('twinSlotSummary').textContent = 'Live camera + falling snow · Generate a Snow Twin below';
-  } else {
-    const modeTag = (state.nightMode || 'auto') === 'auto' ? 'Auto' : 'Manual';
-    const nb = (typeof twinStatus.nightBlend === 'number')
-      ? twinStatus.nightBlend
-      : (twinStatus.detectedSlot === 'night' ? 1 : 0);
-    const showing = (nb >= 0.7) ? 'Night Twin' : (nb <= 0.3) ? 'Day Twin' : 'Day/Night Blend';
-    $('twinSlotSummary').className = 'callout ok';
-    $('twinSlotSummary').textContent =
-      'Day: ' + (dayReady ? 'Ready' : 'Not generated') +
-      ' · Night: ' + (nightReady ? 'Ready' : 'Not generated') +
-      ' · Showing: ' + showing + ' (' + modeTag + ')';
-  }
-  renderDepthStatus(forceReloadImg);
-  renderAutoCaptureStatus();
 }
 
-function renderState() {
-  document.querySelectorAll('.preset').forEach((b) => b.classList.toggle('active', b.dataset.preset === state.preset));
-  const set = (id, vid, val, fmt = pct) => {
-    if (document.activeElement !== $(id) && val !== undefined) $(id).value = val;
-    if (val !== undefined) $(vid).textContent = fmt(val);
-  };
-  set('sGround', 'vGround', state.groundSnow);
-  set('sFall', 'vFall', state.snowfall);
-  set('sWind', 'vWind', state.wind, spct);
-  set('sFrost', 'vFrost', state.frost);
-  set('sHaze', 'vHaze', state.haze);
-  set('sLight', 'vLight', state.lightingAdapt);
-  set('sMotion', 'vMotion', state.motionCutout);
-  set('sWindVol', 'vWindVol', state.windVolume);
-  set('sFireVol', 'vFireVol', state.fireplaceVolume);
-  $('buildupBtn').classList.toggle('active', !!state.autoBuildup);
-  $('buildupBtn').textContent = state.autoBuildup ? 'Buildup On' : 'Buildup Off';
-  $('splitBtn').classList.toggle('active', !!state.splitCompare);
-  $('twinCompareBtn').classList.toggle('active', !!state.splitCompare);
-  $('twinCompareBtn').textContent = state.splitCompare ? 'Hide Before / After on TV' : 'Compare Before / After on TV';
-  $('audioBtn').classList.toggle('active', !!state.audioEnabled);
-  $('audioBtn').textContent = state.audioEnabled ? 'Sound On' : 'Sound Off';
-  const nm = state.nightMode || 'auto';
-  document.querySelectorAll('[data-night]').forEach((b) => b.classList.toggle('active', b.dataset.night === nm));
-  if ($('autoCaptureChk') && document.activeElement !== $('autoCaptureChk')) {
-    $('autoCaptureChk').checked = !!state.autoCaptureTwins;
+$('chooseCamera').onclick = () => goto('camera');
+$('camBack').onclick = () => { connectingCamera = false; $('camConnectBtn').disabled = false; goto('choose'); };
+$('chooseDemo').onclick = async () => {
+  try { await api('/api/camera/disconnect', { method: 'POST', body: {} }); await finishSetup(); } catch {}
+};
+$('camForm').onsubmit = async (e) => {
+  e.preventDefault();
+  $('camConnectBtn').disabled = true;
+  message('camMsg', 'Connecting to your camera…');
+  connectingCamera = true;
+  hostBefore = cam.host;
+  try { onCamera(await connectCamera()); } catch (err) {
+    connectingCamera = false;
+    $('camConnectBtn').disabled = false;
+    message('camMsg', err.message, 'warn');
   }
-  if ($('depthOccChk') && document.activeElement !== $('depthOccChk')) {
-    $('depthOccChk').checked = state.depthOcclusion !== false;
-  }
-  renderTwinStatus(twinStatus);
+};
+$('makeBtn').onclick = async () => {
+  $('makeBtn').disabled = true;
+  try {
+    onMake(await api('/api/make', { method: 'POST', body: { apiKey: $('setupKey').value.trim(), keepKey: $('setupKeep').checked } }));
+  } catch (e) {
+    show('makeErr', true);
+    $('makeErr').textContent = e.message;
+  } finally { $('makeBtn').disabled = false; }
+};
+$('snowSkip').onclick = () => finishSetup().catch(() => {});
+$('setupCancel').onclick = () => { connectingCamera = false; make = { step: 'idle' }; goto(null); };
+
+/* ---------- Everyday ---------- */
+function eveningWords() {
+  const e = state.eveningNow || {};
+  const start = sayTime(e.start || 0);
+  const bed = sayTime(e.bedtime || 0);
+  if (!state.evening) return 'Off. The window keeps the scene you pick.';
+  if (!e.running) return 'Holding the scene you picked. The evening takes over again at the next dusk.';
+  return {
+    flurries: 'The first flurries are falling. Your yard will be white by ' + bed + '.',
+    building: 'Snow is building up. Your yard will be white by ' + bed + '.',
+    full: 'Your yard is white.',
+    easing: 'Your yard is white, and the snow is easing off.',
+    still: 'A still, white yard until morning.',
+    day: 'Your yard is white. The next evening starts around ' + start + '.',
+    clearing: 'The snow is clearing, ready for fresh flurries around ' + start + '.',
+  }[e.phase] || '';
 }
 
-function renderCam(cam) {
-  const cbox = $('camStatus');
-  cbox.className = 'callout' + (cam.status === 'live' ? ' ok' : (cam.status === 'error' || cam.status === 'reconnecting') ? ' warn' : '');
-  const fb = cam.fallbackActive ? ' (auto-fallback stream2)' : '';
-  if (cam.status === 'live') {
-    cbox.textContent = 'Live: ' + cam.host + ' (' + cam.stream + ')' + fb;
-  } else if (cam.status === 'error') {
-    cbox.textContent = cam.lastError || 'Camera connection error';
-  } else if (cam.status === 'reconnecting') {
-    cbox.textContent = 'Reconnecting (#' + (cam.reconnectAttempt || 1) + ') — ' + (cam.lastError || 'retrying…');
-  } else {
-    cbox.textContent = 'Status: ' + cam.status + (cam.lastError ? ' — ' + cam.lastError : '');
-  }
-  if (cam.host && !$('camHost').value) $('camHost').value = cam.host;
-  if (cam.username && !$('camUser').value) $('camUser').value = cam.username;
-  if (cam.requestedStream && document.activeElement !== $('camStream')) $('camStream').value = cam.requestedStream;
-  if (typeof cam.autoFallbackSubstream === 'boolean' && document.activeElement !== $('camFallback')) $('camFallback').checked = cam.autoFallbackSubstream;
+function renderHome() {
+  shownStep = null;
+  const e = state.eveningNow || {};
+  $('eveningChk').checked = !!state.evening;
+  setText('eveningText', eveningWords());
+  show('resumeBtn', !!state.evening && !e.running);
+  show('bedRow', !!state.evening);
+  if (document.activeElement !== $('bedInput')) $('bedInput').value = toTime(state.bedtime);
+  document.querySelectorAll('.preset').forEach((b) => b.classList.toggle('active', b.dataset.preset === state.preset && !e.running));
+  $('soundChk').checked = !!state.audioEnabled;
+
+  const camera = state.source === 'tapo';
+  const trouble = camera && (cam.status === 'error' || (cam.status === 'reconnecting' && cam.reconnectAttempt > 1));
+  const moved = camera && !trouble && align && align.status === 'nudged' && hasPicture();
+  show('homeAlert', trouble || moved);
+  if (trouble) setText('homeAlert', cam.message);
+  else if (moved) setText('homeAlert', 'Your camera seems to have moved, so the snow may not line up. If it did, tap “I moved the camera” below.');
+  setText('viewText', !camera ? 'Showing the demo yard.'
+    : hasPicture() ? 'Showing your own yard.'
+      : 'Showing your own yard with falling snow. Make it snow to cover the ground too.');
+  show('paintBtn', camera && !hasPicture());
+  show('movedBtn', camera && hasPicture());
+  renderAdvanced();
 }
+
+function applyServerState(s) { state = s; render(); }
 
 function sendPatch(patch, immediate = false) {
-  state = { ...state, ...patch };
-  renderState();
+  // A look chosen by hand puts the evening on hold
+  const eveningNow = 'preset' in patch ? { ...state.eveningNow, running: false } : state.eveningNow;
+  state = { ...state, ...patch, eveningNow };
+  render();
   clearTimeout(debounceTimer);
-  const go = () => api('/api/state', { method: 'POST', headers: headers(), body: JSON.stringify(patch) }).then((s) => { state = s; renderState(); }).catch(() => {});
+  const go = () => api('/api/state', { method: 'POST', body: patch }).then(applyServerState).catch(() => {});
   if (immediate) go(); else debounceTimer = setTimeout(go, 80);
 }
 
-function refreshSnapshot() {
-  const url = '/api/snapshot.jpg?pin=' + encodeURIComponent(pin) + '&t=' + Date.now();
-  $('snapImg').src = url;
-  $('dlSnapBtn').href = url;
+PRESETS.forEach((p, i) => {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'preset' + (i === PRESETS.length - 1 ? ' span2' : '');
+  b.dataset.preset = p.id;
+  b.textContent = p.label;
+  b.onclick = () => sendPatch(p.patch, true);
+  $('presets').appendChild(b);
+});
+$('eveningChk').onchange = (e) => sendPatch({ evening: e.target.checked, eveningPausedUntil: 0 }, true);
+$('resumeBtn').onclick = () => sendPatch({ eveningPausedUntil: 0 }, true);
+$('bedInput').onchange = (e) => { if (e.target.value) sendPatch({ bedtime: fromTime(e.target.value) }, true); };
+$('soundChk').onchange = (e) => sendPatch({ audioEnabled: e.target.checked }, true);
+$('gustBtn').onclick = () => api('/api/gust', { method: 'POST', body: {} }).catch(() => {});
+$('paintBtn').onclick = () => { make = { step: 'idle' }; goto('snow'); };
+$('movedBtn').onclick = $('paintBtn').onclick;
+$('changeViewBtn').onclick = () => goto('choose');
+
+/* ---------- Advanced ---------- */
+const SLIDERS = [
+  ['sGround', 'vGround', 'groundSnow', true], ['sFall', 'vFall', 'snowfall', true], ['sWind', 'vWind', 'wind', true],
+  ['sFlake', 'vFlake', 'flakeSize', true], ['sFrost', 'vFrost', 'frost', true], ['sHaze', 'vHaze', 'haze', true],
+  ['sLight', 'vLight', 'lightingAdapt', false], ['sMotion', 'vMotion', 'motionCutout', false],
+  ['sWindVol', 'vWindVol', 'windVolume', false], ['sFireVol', 'vFireVol', 'fireplaceVolume', false],
+];
+SLIDERS.forEach(([id, , key, look]) => {
+  $(id).oninput = (e) => {
+    const patch = { [key]: Number(e.target.value) };
+    if (look) {
+      // Send the whole look, so the picture changes only where the slider moved
+      SLIDERS.filter((s) => s[3]).forEach(([sid, , k]) => { patch[k] = Number($(sid).value); });
+      patch.preset = 'custom';
+      patch.autoBuildup = false;
+    }
+    sendPatch(patch);
+  };
+});
+
+function renderAdvanced() {
+  const e = state.eveningNow || {};
+  const now = e.running && e.look ? e.look : state;
+  SLIDERS.forEach(([id, vid, key, look]) => {
+    const v = look ? now[key] : state[key];
+    if (document.activeElement !== $(id)) $(id).value = v;
+    $(vid).textContent = pct(v);
+  });
+  $('keepLookBtn').disabled = !!e.running;
+  if (document.activeElement !== $('startInput')) $('startInput').value = toTime(e.start || 0);
+  setText('startText', state.eveningStart < 0 ? 'Set to dusk, worked out from the date and your time zone.' : 'Set by hand.');
+  $('duskBtn').disabled = state.eveningStart < 0;
+  document.querySelectorAll('[data-night]').forEach((b) => b.classList.toggle('active', b.dataset.night === (state.nightMode || 'auto')));
+  $('splitBtn').classList.toggle('active', !!state.splitCompare);
+  setText('splitBtn', state.splitCompare ? 'Hide before and after on TV' : 'Show before and after on TV');
+  $('autoCaptureChk').checked = !!state.autoCaptureTwins;
+  $('depthOccChk').checked = state.depthOcclusion !== false;
+  renderPictures();
 }
 
-function connectEvents() {
-  if (sse) { sse.close(); sse = null; }
-  if (!pin || typeof EventSource === 'undefined') return;
-  sse = new EventSource('/api/events?pin=' + encodeURIComponent(pin));
-  sse.addEventListener('state', (e) => {
-    try { state = JSON.parse(e.data); renderState(); } catch {}
-  });
-  sse.addEventListener('camera', (e) => {
-    try { renderCam(JSON.parse(e.data)); } catch {}
-  });
-  sse.addEventListener('twin', (e) => {
-    try { renderTwinStatus(JSON.parse(e.data)); } catch {}
-  });
-  sse.addEventListener('alignment', (e) => {
+function setPreview(imgId, emptyId, url) {
+  const img = $(imgId);
+  if (url && img.dataset.url !== url) img.src = url;
+  if (!url) img.removeAttribute('src');
+  img.dataset.url = url || '';
+  img.classList.toggle('hidden', !url);
+  $(emptyId).classList.toggle('hidden', !!url);
+}
+
+function renderPictures() {
+  const slot = previewSlot || (twin.detectedSlot === 'night' ? 'night' : 'day');
+  document.querySelectorAll('[data-preview-slot]').forEach((b) => b.classList.toggle('active', b.dataset.previewSlot === slot));
+  const has = slot === 'night' ? twin.hasNightTwin : twin.hasDayTwin;
+  const stamp = slot === 'night' ? twin.nightUpdatedAt : twin.dayUpdatedAt;
+  const q = 'pin=' + encodeURIComponent(pin) + '&t=';
+  // Pictures are large, so they load only when someone looks
+  if ($('picturesPanel').open) setPreview('twinPreviewImg', 'twinPreviewEmpty', has ? '/api/twin/snow?slot=' + slot + '&' + q + stamp : '');
+  setText('twinEmptyTitle', 'No ' + slot + ' picture yet');
+  if ($('depthPanel').open) setPreview('depthPreviewImg', 'depthPreviewEmpty', twin.hasDepthMap ? '/api/depth?' + q + twin.depthUpdatedAt : '');
+  const nb = twin.nightBlend || 0;
+  setText('twinSlotSummary', 'Day: ' + (twin.hasDayTwin ? 'ready' : 'none') + '. Night: ' + (twin.hasNightTwin ? 'ready' : 'none') + '. On TV now: ' +
+    (!hasPicture() ? 'camera with falling snow' : nb >= 0.7 ? 'night' : nb <= 0.3 ? 'day' : 'between day and night') + '.');
+}
+
+function renderCamera() {
+  message('camStatus', cam.message || 'No camera connected.', cam.status === 'live' ? 'ok' : (cam.status === 'error' || cam.status === 'reconnecting') ? 'warn' : '');
+  if (cam.requestedStream && document.activeElement !== $('camStream')) $('camStream').value = cam.requestedStream;
+  if (typeof cam.autoFallbackSubstream === 'boolean') $('camFallback').checked = cam.autoFallbackSubstream;
+  $('camApplyBtn').disabled = !cam.host;
+}
+
+function renderDiagnostics() {
+  const lines = {
+    'Frames per second': (twin.fps || 0).toFixed(1),
+    'Camera': cam.status + (cam.redactedUrl ? ' ' + cam.redactedUrl : ''),
+    'Camera video': cam.videoWidth + 'x' + cam.videoHeight + (cam.fallbackActive ? ' (fallback)' : ''),
+    'Reconnect attempts': cam.reconnectAttempt,
+    'Camera error': cam.lastError || 'none',
+    'Alignment': align ? align.status + ' ' + Math.round(align.score * 100) + '% (' + align.dxPx.toFixed(1) + ', ' + align.dyPx.toFixed(1) + ' px)' : 'no reading yet',
+    'Brightness': (twin.ambientLuma || 0).toFixed(2) + ' (' + twin.detectedSlot + ')',
+    'Night blend': (twin.nightBlend || 0).toFixed(2),
+    'Pictures loaded': 'day ' + !!twin.rendererHasTwin + ', night ' + !!twin.rendererHasNightTwin + ', depth ' + !!twin.rendererHasDepth,
+    'Automatic pictures': (twin.autoCaptureTwins ? 'on' : 'off') + ', ' + twin.autoCaptureCount + ' of ' + twin.autoCaptureLimit + ' used',
+    'Last picture': make.step + (make.detail ? ': ' + make.detail : ''),
+    'Evening': JSON.stringify(state.eveningNow),
+  };
+  $('diagText').value = Object.entries(lines).map(([k, v]) => k + ': ' + v).join('\n');
+}
+
+function loadSnapshot(id) {
+  const url = '/api/snapshot.jpg?pin=' + encodeURIComponent(pin) + '&t=' + Date.now();
+  $(id).src = url;
+  if (id === 'snapImg') $('dlSnapBtn').href = url;
+}
+
+// Browsers offer the clipboard only to secure pages, and a TV on the home network can't be one
+function copyText(text) {
+  const box = document.createElement('textarea');
+  box.value = text;
+  document.body.appendChild(box);
+  box.select();
+  const ok = document.execCommand('copy');
+  box.remove();
+  return ok;
+}
+
+async function refreshSecrets() {
+  secretInfo = await api('/api/secrets');
+  const p = secretInfo.defaultProvider;
+  message('keySavedBox', secretInfo.anyConfigured
+    ? (p === 'openai' ? 'OpenAI' : 'Gemini') + ' key saved: ' + ((secretInfo[p] || {}).hint || '')
+    : 'No key saved on this TV.', secretInfo.anyConfigured ? 'ok' : '');
+  show('forgetKeyBtn', secretInfo.anyConfigured);
+  render();
+}
+
+function onTwin(ts) { twin = { ...twin, ...ts }; render(); }
+
+async function makeOne(btnId, msgId, path, body, waiting, done) {
+  $(btnId).disabled = true;
+  message(msgId, waiting);
+  try {
+    const key = $('apiKeyInput').value.trim();
+    const res = await api(path, { method: 'POST', body: { ...body, apiKey: key || undefined, saveKey: $('keepKeyChk').checked } });
+    if (key) $('apiKeyInput').value = '';
+    if (res.slot) previewSlot = res.slot;
+    if (res.twinStatus) onTwin(res.twinStatus);
+    message(msgId, done, 'ok');
+    refreshSecrets().catch(() => {});
+  } catch (e) {
+    message(msgId, e.message, 'warn');
+  } finally { $(btnId).disabled = false; }
+}
+
+$('keepLookBtn').onclick = () => {
+  api('/api/state', { method: 'POST', body: { keepLookForEvening: true } }).then((s) => {
+    applyServerState(s);
+    show('keepLookMsg', true);
+    $('keepLookMsg').textContent = 'Saved. Each evening now builds up to this look.';
+  }).catch(() => {});
+};
+$('startInput').onchange = (e) => { if (e.target.value) sendPatch({ eveningStart: fromTime(e.target.value) }, true); };
+$('duskBtn').onclick = () => sendPatch({ eveningStart: -1 }, true);
+document.querySelectorAll('[data-night]').forEach((b) => { b.onclick = () => sendPatch({ nightMode: b.dataset.night }, true); });
+$('splitBtn').onclick = () => sendPatch({ splitCompare: !state.splitCompare }, true);
+document.querySelectorAll('[data-preview-slot]').forEach((b) => { b.onclick = () => { previewSlot = b.dataset.previewSlot; renderPictures(); }; });
+$('picturesPanel').ontoggle = () => { if ($('picturesPanel').open) { loadSnapshot('snapImg'); renderPictures(); } };
+$('depthPanel').ontoggle = renderPictures;
+$('retakeBtn').onclick = () => loadSnapshot('snapImg');
+$('autoCaptureChk').onchange = (e) => sendPatch({ autoCaptureTwins: e.target.checked }, true);
+$('depthOccChk').onchange = (e) => sendPatch({ depthOcclusion: e.target.checked }, true);
+$('genTwinBtn').onclick = () => makeOne('genTwinBtn', 'twinMsg', '/api/twin/generate',
+  { slot: $('slotSel').value, intensity: $('depthSel').value }, 'Making the picture. This takes about a minute…', 'The new picture is on your TV.');
+$('genDepthBtn').onclick = () => makeOne('genDepthBtn', 'depthMsg', '/api/depth/generate', {}, 'Making the depth picture…', 'The new depth picture is in use.');
+$('clearDepthBtn').onclick = () => {
+  if (!confirm('Delete the depth picture? Making a new one costs about 3 cents.')) return;
+  api('/api/depth', { method: 'DELETE' }).then((r) => onTwin(r.twinStatus)).catch(() => {});
+};
+$('resetTwinBtn').onclick = () => {
+  if (!confirm('Delete your day and night snowy pictures? Making new ones costs about 5 cents each.')) return;
+  api('/api/twin?slot=all', { method: 'DELETE' }).then((r) => { previewSlot = null; onTwin(r.twinStatus); }).catch(() => {});
+};
+$('copyPromptBtn').onclick = () => {
+  const ok = copyText(PROMPT);
+  message('twinMsg', ok ? 'Copied.' : "Your browser didn't allow copying.", ok ? 'ok' : 'warn');
+};
+$('uploadInput').onchange = (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  message('twinMsg', 'Sending the picture to your TV…');
+  const reader = new FileReader();
+  reader.onload = async () => {
     try {
-      const a = JSON.parse(e.data);
-      const box = $('alignStatus');
-      box.classList.remove('hidden', 'ok', 'warn');
-      if (a.status === 'nudged') {
-        box.classList.add('warn');
-        box.textContent = 'Camera moved (match ' + Math.round(a.score * 100) + '%) — regenerate Snow Twin when ready.';
-      } else if (a.status === 'shifted') {
-        box.classList.add('ok');
-        box.textContent = 'Auto-aligned micro-shift (' + a.dxPx.toFixed(1) + ', ' + a.dyPx.toFixed(1) + ' px).';
-      } else {
-        box.classList.add('ok');
-        box.textContent = 'Camera locked & aligned (' + Math.round(a.score * 100) + '%).';
-      }
-    } catch {}
+      const res = await api('/api/twin/upload', { method: 'POST', body: { slot: $('slotSel').value, snowDataUrl: reader.result } });
+      previewSlot = res.slot;
+      onTwin(res.twinStatus);
+      message('twinMsg', 'The new picture is on your TV.', 'ok');
+    } catch (err) { message('twinMsg', err.message, 'warn'); }
+  };
+  reader.readAsDataURL(file);
+};
+$('saveKeyBtn').onclick = async () => {
+  try {
+    await api('/api/secrets', { method: 'POST', body: { apiKey: $('apiKeyInput').value.trim() } });
+    $('apiKeyInput').value = '';
+    await refreshSecrets();
+  } catch (e) { message('keySavedBox', e.message, 'warn'); }
+};
+$('forgetKeyBtn').onclick = () => api('/api/secrets', { method: 'DELETE' }).then(refreshSecrets).catch(() => {});
+$('camApplyBtn').onclick = () => connectCamera({ host: cam.host, username: cam.username, password: '' }).then(onCamera).catch((e) => message('camStatus', e.message, 'warn'));
+$('diagPanel').ontoggle = () => { if ($('diagPanel').open) api('/api/twin/status').then((t) => { onTwin(t); renderDiagnostics(); }).catch(() => {}); };
+$('copyDiagBtn').onclick = () => { $('copyDiagBtn').textContent = copyText($('diagText').value) ? 'Copied' : 'Select the text to copy it'; };
+
+/* ---------- Connection ---------- */
+function connectEvents() {
+  if (sse) sse.close();
+  sse = new EventSource('/api/events?pin=' + encodeURIComponent(pin));
+  const on = (name, fn) => sse.addEventListener(name, (e) => { try { fn(JSON.parse(e.data)); } catch {} });
+  on('state', applyServerState);
+  on('camera', onCamera);
+  on('make', onMake);
+  on('twin', onTwin);
+  on('alignment', (a) => {
+    align = a;
+    const kind = a.status === 'nudged' ? 'warn' : 'ok';
+    message('alignStatus', a.status === 'nudged' ? 'The camera has moved (' + Math.round(a.score * 100) + '% match).' : 'The camera lines up (' + Math.round(a.score * 100) + '% match).', kind);
+    render();
   });
 }
 
 async function refreshAll() {
-  try {
-    state = await api('/api/state');
-    renderState();
-    renderCam(await api('/api/camera/status'));
-    secretInfo = await api('/api/secrets');
-    if (secretInfo.anyConfigured) {
-      const p = secretInfo.defaultProvider;
-      const info = secretInfo[p];
-      $('keySavedBox').className = 'callout ok';
-      $('keySavedBox').innerHTML = '<strong>' + (p === 'openai' ? 'OpenAI' : 'Gemini') + ' ready</strong> · ' + (info.hint || 'saved');
-      $('keyEntryWrap').classList.add('hidden');
-      $('forgetKeyBtn').classList.remove('hidden');
-    } else {
-      $('keySavedBox').classList.add('hidden');
-      $('keyEntryWrap').classList.remove('hidden');
-      $('forgetKeyBtn').classList.add('hidden');
-    }
-    renderTwinStatus(await api('/api/twin/status'));
-    connectEvents();
-  } catch {}
+  const [s, c, m, t] = await Promise.all([api('/api/state'), api('/api/camera/status'), api('/api/make'), api('/api/twin/status')]);
+  const finished = making() && m.step === 'done';
+  if (making() && m.step === 'error') setupStep = 'snow';
+  // An old failure should not greet someone who comes back later
+  else if (m.step === 'error' && make.step !== 'error') m.step = 'idle';
+  if (finished) setupStep = null;
+  cam = c; make = m; twin = { ...twin, ...t };
+  renderCamera();
+  applyServerState(s);
+  await refreshSecrets();
 }
-
-document.querySelectorAll('.tab').forEach((t) => {
-  t.onclick = () => {
-    document.querySelectorAll('.tab').forEach((x) => x.classList.toggle('active', x === t));
-    document.querySelectorAll('.pane').forEach((p) => p.classList.toggle('active', p.dataset.pane === t.dataset.tab));
-    if (t.dataset.tab === 'twin') {
-      refreshSnapshot();
-      api('/api/twin/status').then((ts) => renderTwinStatus(ts, true)).catch(() => {});
-    }
-  };
-});
-
-document.querySelectorAll('[data-preview-slot]').forEach((b) => {
-  b.onclick = () => {
-    previewSlot = b.dataset.previewSlot === 'night' ? 'night' : 'day';
-    renderTwinStatus(twinStatus, true);
-  };
-});
 
 $('savePinBtn').onclick = () => {
   pin = $('pinInput').value.trim();
-  sessionStorage.setItem('snow_pin', pin);
-  refreshAll();
-  refreshSnapshot();
+  localStorage.setItem('snow_pin', pin);
+  start();
 };
+$('pinInput').onkeydown = (e) => { if (e.key === 'Enter') $('savePinBtn').click(); };
 
-$('gustBtn').onclick = () => api('/api/gust', { method: 'POST', headers: headers(), body: '{}' }).catch(() => {});
-[['sGround','groundSnow',true],['sFall','snowfall',true],['sWind','wind',true],['sFrost','frost',true],['sHaze','haze',true],['sLight','lightingAdapt',false],['sMotion','motionCutout',false],['sWindVol','windVolume',false],['sFireVol','fireplaceVolume',false]].forEach(([id,key,custom]) => {
-  $(id).oninput = (e) => {
-    const patch = { [key]: Number(e.target.value) };
-    if (custom) patch.preset = 'custom';
-    if (key === 'groundSnow') patch.autoBuildup = false;
-    sendPatch(patch);
-  };
-});
-document.querySelectorAll('[data-night]').forEach((b) => {
-  b.onclick = () => sendPatch({ nightMode: b.dataset.night }, true);
-});
-$('buildupBtn').onclick = () => sendPatch({ autoBuildup: !state.autoBuildup, preset: !state.autoBuildup ? 'buildup' : 'custom' }, true);
-$('splitBtn').onclick = () => sendPatch({ splitCompare: !state.splitCompare }, true);
-$('twinCompareBtn').onclick = () => sendPatch({ splitCompare: !state.splitCompare }, true);
-$('audioBtn').onclick = () => sendPatch({ audioEnabled: !state.audioEnabled }, true);
-$('autoCaptureChk').onchange = (e) => sendPatch({ autoCaptureTwins: e.target.checked }, true);
-$('depthOccChk').onchange = (e) => sendPatch({ depthOcclusion: e.target.checked }, true);
-$('genDepthBtn').onclick = async () => {
-  const btn = $('genDepthBtn');
-  const msg = $('depthMsg');
-  btn.disabled = true;
-  msg.className = 'callout';
-  msg.textContent = 'Generating 3D depth map (~10s, ~3¢)…';
-  try {
-    const saveKey = document.querySelector('input[name="saveMode"]:checked')?.value === 'vault';
-    const key = $('apiKeyInput').value.trim();
-    const res = await api('/api/depth/generate', {
-      method: 'POST', headers: headers(),
-      body: JSON.stringify({ apiKey: key || undefined, saveKey }),
-    });
-    if (key) $('apiKeyInput').value = '';
-    if (res.twinStatus) renderTwinStatus(res.twinStatus, true);
-    state.depthOcclusion = true;
-    renderState();
-    msg.className = 'callout ok';
-    msg.textContent = '3D Depth Map live on TV!' + (res.model ? ' (' + res.model + ')' : '') + ' Distant snow now falls behind trees & houses.';
-    refreshAll();
-  } catch (e) {
-    msg.className = 'callout warn';
-    msg.textContent = e.message;
-  } finally {
-    btn.disabled = false;
-  }
-};
-$('clearDepthBtn').onclick = async () => {
-  try {
-    const res = await api('/api/depth', { method: 'DELETE', headers: headers() });
-    if (res && res.twinStatus) renderTwinStatus(res.twinStatus, true);
-    const msg = $('depthMsg');
-    msg.className = 'callout ok';
-    msg.textContent = 'Depth map cleared — snowfall returned to unoccluded layering.';
-  } catch {}
-};
+const start = () => refreshAll().then(connectEvents).catch(() => {});
+if (pin) start(); else { show('pinCard', true); connected(false, 'PIN needed'); }
 
-$('camConnectBtn').onclick = async () => {
-  const box = $('camStatus');
-  box.className = 'callout'; box.textContent = 'Connecting to Tapo C120…';
-  try {
-    const res = await api('/api/camera/connect', {
-      method: 'POST', headers: headers(),
-      body: JSON.stringify({
-        host: $('camHost').value.trim(),
-        username: $('camUser').value.trim(),
-        password: $('camPass').value,
-        stream: $('camStream').value,
-        autoFallbackSubstream: $('camFallback').checked,
-      }),
-    });
-    renderCam(res);
-  } catch (e) { box.className = 'callout warn'; box.textContent = e.message; }
-};
-$('camDisconnectBtn').onclick = () => api('/api/camera/disconnect', { method: 'POST', headers: headers(), body: '{}' }).then(refreshAll).catch(() => {});
-
-$('retakeBtn').onclick = refreshSnapshot;
-$('genTwinBtn').onclick = async () => {
-  const msg = $('twinMsg'); const btn = $('genTwinBtn');
-  const slot = $('slotSel').value;
-  btn.disabled = true; msg.className = 'callout'; msg.textContent = 'Generating ' + (slot === 'auto' ? 'auto-matched' : slot) + ' snow twin (~15s)…';
-  try {
-    const saveKey = document.querySelector('input[name="saveMode"]:checked')?.value === 'vault';
-    const key = $('apiKeyInput').value.trim();
-    const res = await api('/api/twin/generate', {
-      method: 'POST', headers: headers(),
-      body: JSON.stringify({ slot, intensity: $('depthSel').value, apiKey: key || undefined, saveKey }),
-    });
-    $('apiKeyInput').value = '';
-    const resolved = res.slot === 'night' ? 'night' : 'day';
-    previewSlot = resolved;
-    if (res.twinStatus) renderTwinStatus(res.twinStatus, true);
-    msg.className = 'callout ok';
-    msg.textContent = (resolved === 'night' ? 'Night' : 'Day') + ' Snow Twin live on TV!' + (res.model ? ' (' + res.model + ')' : '') + ' ' + (res.savedToVault ? 'Key saved encrypted.' : 'Key discarded.');
-    refreshAll();
-  } catch (e) {
-    msg.className = 'callout warn'; msg.textContent = e.message;
-  } finally { btn.disabled = false; }
-};
-$('forgetKeyBtn').onclick = () => api('/api/secrets', { method: 'DELETE', headers: headers() }).then(refreshAll).catch(() => {});
-$('resetTwinBtn').onclick = () => api('/api/twin?slot=all', { method: 'DELETE', headers: headers() }).then((res) => {
-  previewSlot = null;
-  if (res && res.twinStatus) renderTwinStatus(res.twinStatus, true);
-  $('twinMsg').className = 'callout ok';
-  $('twinMsg').textContent = 'Reverted to demo Day & Night twins.';
-}).catch(() => {});
-$('copyPromptBtn').onclick = () => navigator.clipboard.writeText(PROMPT).then(() => alert('Prompt copied!')).catch(() => prompt('Copy this prompt:', PROMPT));
-$('uploadInput').onchange = async (e) => {
-  const file = e.target.files?.[0]; if (!file) return;
-  const slot = $('slotSel').value;
-  const msg = $('twinMsg'); msg.className = 'callout'; msg.textContent = 'Uploading ' + (slot === 'auto' ? 'auto-matched' : slot) + ' snowy twin to TV…';
-  const reader = new FileReader();
-  reader.onload = async () => {
-    try {
-      const res = await api('/api/twin/upload', { method: 'POST', headers: headers(), body: JSON.stringify({ slot, snowDataUrl: reader.result }) });
-      const resolved = res.slot === 'night' ? 'night' : 'day';
-      previewSlot = resolved;
-      if (res.twinStatus) renderTwinStatus(res.twinStatus, true);
-      msg.className = 'callout ok'; msg.textContent = (resolved === 'night' ? 'Night' : 'Day') + ' Snow Twin live on TV!';
-    } catch (err) { msg.className = 'callout warn'; msg.textContent = err.message; }
-  };
-  reader.readAsDataURL(file);
-};
-
-buildPresets();
-if (pin) refreshAll(); else $('pinCard').classList.remove('hidden');
+// Phones drop the live connection while asleep, and the evening moves on by itself
 setInterval(() => {
-  if (pin && (!sse || sse.readyState !== 1)) {
-    api('/api/camera/status').then(renderCam).catch(() => {});
-    api('/api/twin/status').then((ts) => renderTwinStatus(ts)).catch(() => {});
-  }
-}, 4000);
+  if (!pin || document.hidden || !$('pinCard').classList.contains('hidden')) return;
+  if (!state || !sse || sse.readyState !== 1) start();
+  else api('/api/state').then(applyServerState).catch(() => {});
+}, 20000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && pin && $('pinCard').classList.contains('hidden')) start(); });
 </script>
 </body>
 </html>

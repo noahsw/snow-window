@@ -2,6 +2,8 @@ package com.snowwindow.tv
 
 import org.json.JSONObject
 import java.net.URLEncoder
+import java.util.Calendar
+import java.util.TimeZone
 
 data class SnowState(
     val source: String = "demo",          // "demo" | "tapo"
@@ -29,7 +31,58 @@ data class SnowState(
     val audioEnabled: Boolean = false,
     val windVolume: Float = 0.55f,
     val fireplaceVolume: Float = 0.35f,
+    val setupDone: Boolean = false,
+    val evening: Boolean = true,
+    val eveningStart: Int = EveningPlan.DEFAULT_DUSK,   // minute of the day, or DEFAULT_DUSK
+    val bedtime: Int = EveningPlan.DEFAULT_BEDTIME,     // minute of the day
+    val eveningPausedUntil: Long = 0L,                  // a scene picked by hand stays until then
+    val eveningLook: SnowLook = SnowPresets.COZY_LOOK,  // the full snow the evening builds up to
 ) {
+    val look: SnowLook get() = SnowLook(groundSnow, snowfall, wind, flakeSize, haze, frost)
+
+    fun withLook(l: SnowLook): SnowState = copy(
+        groundSnow = l.groundSnow, snowfall = l.snowfall, wind = l.wind, flakeSize = l.flakeSize, haze = l.haze, frost = l.frost,
+    )
+
+    fun eveningRunning(nowMs: Long): Boolean = evening && setupDone && nowMs >= eveningPausedUntil
+
+    fun eveningMoment(nowMs: Long, zone: TimeZone = TimeZone.getDefault()): EveningPlan.Moment {
+        val cal = EveningPlan.calendar(nowMs, zone)
+        val minute = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE) + cal.get(Calendar.SECOND) / 60f
+        return EveningPlan.at(minute, EveningPlan.times(cal, eveningStart, bedtime), eveningLook)
+    }
+
+    /** What the TV should draw right now. */
+    fun effective(nowMs: Long, zone: TimeZone = TimeZone.getDefault()): SnowState =
+        if (!eveningRunning(nowMs)) this
+        else withLook(eveningMoment(nowMs, zone).look).copy(autoBuildup = false, autoBuildupStartedAt = 0L)
+
+    /** A scene or slider chosen by hand wins until the next evening begins. */
+    fun pickedByHand(nowMs: Long, zone: TimeZone = TimeZone.getDefault()): SnowState =
+        if (!evening) this else copy(eveningPausedUntil = EveningPlan.nextClearing(nowMs, eveningStart, bedtime, zone))
+
+    /** Setup ends on the full look, whatever the hour, and the evening takes over from the next dusk. */
+    fun finishSetup(nowMs: Long, zone: TimeZone = TimeZone.getDefault()): SnowState =
+        withLook(eveningLook).copy(
+            setupDone = true,
+            preset = if (eveningLook == SnowPresets.COZY_LOOK) "cozy" else "custom",
+            autoBuildup = false,
+            autoBuildupStartedAt = 0L,
+        ).pickedByHand(nowMs, zone)
+
+    /** For the phone: what the evening is doing, in facts it can put into words. */
+    fun eveningJson(nowMs: Long, zone: TimeZone = TimeZone.getDefault()): JSONObject {
+        val times = EveningPlan.times(EveningPlan.calendar(nowMs, zone), eveningStart, bedtime)
+        val running = eveningRunning(nowMs)
+        val moment = if (running) eveningMoment(nowMs, zone) else null
+        return JSONObject()
+            .put("running", running)
+            .put("phase", moment?.phase ?: JSONObject.NULL)
+            .put("look", moment?.let { lookToJson(it.look) } ?: JSONObject.NULL)
+            .put("start", times.start)
+            .put("bedtime", times.bedtime)
+    }
+
     fun effectiveGroundSnow(nowMs: Long = System.currentTimeMillis()): Float {
         if (!autoBuildup || autoBuildupStartedAt <= 0L) return groundSnow
         val durationMs = (autoBuildupMinutes * 60_000f).coerceAtLeast(15_000f)
@@ -63,7 +116,11 @@ data class SnowState(
             patch.optInt("autoCaptureCount", autoCaptureCount).coerceIn(0, 20)
         } else autoCaptureCount
 
-        return copy(
+        val pickedLook = LOOK_KEYS.any { patch.has(it) } && !patch.has("eveningPausedUntil")
+        fun optMinute(name: String, fallback: Int): Int =
+            if (patch.has(name) && !patch.isNull(name)) patch.optInt(name, fallback).takeIf { it in -1 until EveningPlan.MINUTES_PER_DAY } ?: fallback else fallback
+
+        val next = copy(
             source = newSource,
             engineMode = newEngine,
             nightMode = newNight,
@@ -89,7 +146,18 @@ data class SnowState(
             audioEnabled = if (patch.has("audioEnabled")) patch.optBoolean("audioEnabled", audioEnabled) else audioEnabled,
             windVolume = optUnit("windVolume", windVolume),
             fireplaceVolume = optUnit("fireplaceVolume", fireplaceVolume),
+            setupDone = patch.optBoolean("setupDone", setupDone),
+            evening = patch.optBoolean("evening", evening),
+            eveningStart = optMinute("eveningStart", eveningStart),
+            bedtime = optMinute("bedtime", bedtime).coerceAtLeast(0),
+            eveningPausedUntil = patch.optLong("eveningPausedUntil", eveningPausedUntil).coerceAtLeast(0L),
+            eveningLook = patch.optJSONObject("eveningLook")?.let { lookFromJson(it, eveningLook) } ?: eveningLook,
         )
+        return when {
+            patch.optBoolean("keepLookForEvening", false) -> next.copy(eveningLook = look, eveningPausedUntil = 0L)
+            pickedLook -> next.pickedByHand(nowMs)
+            else -> next
+        }
     }
 
     fun toJson(): JSONObject = JSONObject().apply {
@@ -118,22 +186,61 @@ data class SnowState(
         put("audioEnabled", audioEnabled)
         put("windVolume", windVolume.toDouble())
         put("fireplaceVolume", fireplaceVolume.toDouble())
+        put("setupDone", setupDone)
+        put("evening", evening)
+        put("eveningStart", eveningStart)
+        put("bedtime", bedtime)
+        put("eveningPausedUntil", eveningPausedUntil)
+        put("eveningLook", lookToJson(eveningLook))
     }
 
     companion object {
-        const val CURRENT_SCHEMA_VERSION = 2
+        const val CURRENT_SCHEMA_VERSION = 3
+        private val LOOK_KEYS = listOf("preset", "groundSnow", "snowfall", "wind", "flakeSize", "haze", "frost", "autoBuildup")
+
+        private fun lookToJson(l: SnowLook): JSONObject = JSONObject()
+            .put("groundSnow", l.groundSnow.toDouble())
+            .put("snowfall", l.snowfall.toDouble())
+            .put("wind", l.wind.toDouble())
+            .put("flakeSize", l.flakeSize.toDouble())
+            .put("haze", l.haze.toDouble())
+            .put("frost", l.frost.toDouble())
+
+        private fun lookFromJson(o: JSONObject, fallback: SnowLook): SnowLook {
+            fun num(name: String, old: Float, min: Float = 0f) = o.optDouble(name, old.toDouble()).toFloat().coerceIn(min, 1f)
+            return SnowLook(
+                num("groundSnow", fallback.groundSnow),
+                num("snowfall", fallback.snowfall),
+                num("wind", fallback.wind, -1f),
+                num("flakeSize", fallback.flakeSize),
+                num("haze", fallback.haze),
+                num("frost", fallback.frost),
+            )
+        }
 
         fun migrateLegacyState(
             loaded: SnowState,
             schemaVersion: Int,
-            @Suppress("UNUSED_PARAMETER") hasCustomTwin: Boolean,
+            hasCustomTwin: Boolean,
+            hasCamera: Boolean = false,
         ): SnowState {
-            if (schemaVersion >= CURRENT_SCHEMA_VERSION) return loaded
-            return loaded.copy(
-                autoNudgeFallback = false,
-                engineMode = "twin",
-                lightingAdapt = if (kotlin.math.abs(loaded.lightingAdapt - 0.75f) < 0.01f) 0.45f else loaded.lightingAdapt,
-            )
+            var s = loaded
+            if (schemaVersion < 2) {
+                s = s.copy(
+                    autoNudgeFallback = false,
+                    engineMode = "twin",
+                    lightingAdapt = if (kotlin.math.abs(s.lightingAdapt - 0.75f) < 0.01f) 0.45f else s.lightingAdapt,
+                )
+            }
+            if (schemaVersion < 3) {
+                // A TV already in use skips setup, and its evening builds up to the look its owners chose
+                s = s.copy(
+                    setupDone = hasCustomTwin || hasCamera,
+                    eveningLook = if (!s.autoBuildup && s.groundSnow >= 0.7f) s.look else SnowPresets.COZY_LOOK,
+                    eveningPausedUntil = 0L,
+                )
+            }
+            return s
         }
     }
 }
@@ -146,6 +253,8 @@ data class SnowPreset(
 )
 
 object SnowPresets {
+    val COZY_LOOK = SnowLook(groundSnow = 0.78f, snowfall = 0.62f, wind = 0.32f, flakeSize = 0.55f, haze = 0.34f, frost = 0.28f)
+
     val ALL: List<SnowPreset> = listOf(
         SnowPreset("flurries", "Light Flurries", "Flurries") { s ->
             s.copy(preset = "flurries", groundSnow = 0.34f, snowfall = 0.28f, wind = 0.12f, flakeSize = 0.42f, haze = 0.16f, frost = 0.08f, autoBuildup = false, autoBuildupStartedAt = 0L)
