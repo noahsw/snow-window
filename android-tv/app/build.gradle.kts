@@ -7,17 +7,41 @@ android {
     namespace = "com.snowwindow.tv"
     compileSdk = 34
 
+    val releaseStorePath = System.getenv("SNOW_KEYSTORE_FILE")
+    val releaseStorePass = System.getenv("SNOW_KEYSTORE_PASSWORD")
+    val releaseKeyAlias = System.getenv("SNOW_KEY_ALIAS")
+    val releaseKeyPass = System.getenv("SNOW_KEY_PASSWORD")
+    val hasReleaseSigning = !releaseStorePath.isNullOrBlank() &&
+        !releaseStorePass.isNullOrBlank() &&
+        !releaseKeyAlias.isNullOrBlank() &&
+        !releaseKeyPass.isNullOrBlank() &&
+        file(releaseStorePath).exists()
+
     defaultConfig {
         applicationId = "com.snowwindow.tv"
         minSdk = 26
         targetSdk = 34
-        versionCode = 3
-        versionName = "1.1.1"
+        versionCode = 4
+        versionName = "1.1.2"
+    }
+
+    if (hasReleaseSigning) {
+        signingConfigs {
+            create("release") {
+                storeFile = file(releaseStorePath!!)
+                storePassword = releaseStorePass
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPass
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
         debug {
             isMinifyEnabled = false

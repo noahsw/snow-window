@@ -32,12 +32,32 @@ jobs:
           gradle-version: '8.8'
       - name: Run unit tests & build APK
         working-directory: android-tv
-        run: gradle testDebugUnitTest assembleDebug --no-daemon
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          SNOW_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          SNOW_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          SNOW_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KS_PATH="$RUNNER_TEMP/snow-window.jks"
+          trap 'rm -f "$KS_PATH"' EXIT
+          if [ -n "$ANDROID_KEYSTORE_B64" ]; then
+            echo "Building persistently signed release APK"
+            printf '%s' "$ANDROID_KEYSTORE_B64" | base64 --decode > "$KS_PATH"
+            chmod 600 "$KS_PATH"
+            export SNOW_KEYSTORE_FILE="$KS_PATH"
+            gradle testDebugUnitTest assembleRelease --no-daemon
+            cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/snow-window-tv.apk"
+          else
+            echo "Signing secrets unavailable (e.g. fork PR); building debug APK"
+            gradle testDebugUnitTest assembleDebug --no-daemon
+            cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/snow-window-tv.apk"
+          fi
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: snow-window-tv-apk
-          path: android-tv/app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ runner.temp }}/snow-window-tv.apk
 
   release:
     name: Publish GitHub Release
@@ -56,7 +76,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          mv dist/app-debug.apk "dist/snow-window-tv-${{ github.ref_name }}.apk"
+          mv dist/snow-window-tv.apk "dist/snow-window-tv-${{ github.ref_name }}.apk"
           gh release create "${{ github.ref_name }}" "dist/snow-window-tv-${{ github.ref_name }}.apk" \
             -R "${{ github.repository }}" \
             --generate-notes \
