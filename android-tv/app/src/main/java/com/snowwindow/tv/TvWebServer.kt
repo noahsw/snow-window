@@ -6,20 +6,22 @@ import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.OutputStream
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.Executors
 
 /**
- * Lightweight embedded HTTP server running directly on the Sony TV (port 8080 / fallback 8081).
- * Serves the Alpine Glasshouse phone setup & couch remote UI and enforces 4-digit pairing PIN auth.
+ * Embedded HTTP + Server-Sent Events (SSE) server running directly on the Sony TV.
+ * Uses constant-time PIN verification + per-IP rate limiting (PinGuard) and pushes real-time updates.
  */
 class TvWebServer(
     private val context: Context,
     private val vault: LocalVault,
-    private val pairingPin: String,
+    private val pinGuard: PinGuard,
     private val callbacks: Callbacks,
 ) {
     interface Callbacks {
@@ -30,15 +32,34 @@ class TvWebServer(
         fun connectTapo(config: TapoConfig): JSONObject
         fun disconnectTapo(): JSONObject
         fun captureSnapshotJpeg(): ByteArray?
-        fun onTwinUpdated()
+        fun onTwinUpdated(slot: String)
     }
 
     private val pool = Executors.newCachedThreadPool()
+    private val sseClients = CopyOnWriteArraySet<OutputStream>()
     private var serverSocket: ServerSocket? = null
     @Volatile private var running = false
 
     var port: Int = 8080
         private set
+
+    fun updatePin(newPin: String) {
+        pinGuard.updatePin(newPin)
+    }
+
+    fun broadcastEvent(event: String, json: JSONObject) {
+        val frame = "event: $event\ndata: $json\n\n".toByteArray(Charsets.UTF_8)
+        for (out in sseClients) {
+            try {
+                synchronized(out) {
+                    out.write(frame)
+                    out.flush()
+                }
+            } catch (_: Exception) {
+                sseClients.remove(out)
+            }
+        }
+    }
 
     fun start(): Int {
         if (running) return port
@@ -63,11 +84,15 @@ class TvWebServer(
 
     fun stop() {
         running = false
+        for (out in sseClients) {
+            try { out.close() } catch (_: Exception) {}
+        }
+        sseClients.clear()
         try { serverSocket?.close() } catch (_: Exception) {}
         pool.shutdownNow()
     }
 
-    fun getPairingUrl(): String = "http://${getLanIp()}:$port/?pin=$pairingPin"
+    fun getPairingUrl(): String = "http://${getLanIp()}:$port/?pin=${pinGuard.getPin()}"
 
     private fun getLanIp(): String {
         return try {
@@ -96,10 +121,12 @@ class TvWebServer(
     }
 
     private fun handle(socket: Socket) {
-        socket.use { s ->
-            s.soTimeout = 15_000
-            val input = BufferedInputStream(s.getInputStream())
-            val output = s.getOutputStream()
+        val remoteIp = socket.inetAddress?.hostAddress ?: "unknown"
+        var keepOpenSse = false
+        try {
+            socket.soTimeout = 15_000
+            val input = BufferedInputStream(socket.getInputStream())
+            val output = socket.getOutputStream()
 
             val reqLine = readAsciiLine(input) ?: return
             val parts = reqLine.split(" ")
@@ -133,132 +160,199 @@ class TvWebServer(
             }
 
             fun sendJson(status: Int, json: JSONObject) {
-                val st = when (status) { 200 -> "OK"; 400 -> "Bad Request"; 403 -> "Forbidden"; 404 -> "Not Found"; else -> "Error" }
+                val st = when (status) {
+                    200 -> "OK"
+                    400 -> "Bad Request"
+                    403 -> "Forbidden"
+                    404 -> "Not Found"
+                    429 -> "Too Many Requests"
+                    else -> "Error"
+                }
                 send(status, st, "application/json; charset=utf-8", json.toString().toByteArray(Charsets.UTF_8))
             }
 
-            val suppliedPin = headers["x-snow-pin"] ?: query["pin"] ?: ""
-            val pinOk = suppliedPin == pairingPin
+            if (path == "/" && method == "GET") {
+                val html = context.assets.open("tv-remote.html").use { it.readBytes() }
+                send(200, "OK", "text/html; charset=utf-8", html)
+                return
+            }
 
-            try {
-                if (path == "/" && method == "GET") {
-                    val html = context.assets.open("tv-remote.html").use { it.readBytes() }
-                    send(200, "OK", "text/html; charset=utf-8", html)
-                    return
+            if (path.startsWith("/api/")) {
+                val suppliedPin = headers["x-snow-pin"] ?: query["pin"] ?: ""
+                when (pinGuard.check(remoteIp, suppliedPin)) {
+                    PinGuard.CheckResult.RATE_LIMITED -> {
+                        sendJson(429, JSONObject().put("error", "Too many wrong PIN attempts. Try again in 60s."))
+                        return
+                    }
+                    PinGuard.CheckResult.INVALID -> {
+                        sendJson(403, JSONObject().put("error", "Valid 4-digit TV pairing PIN required."))
+                        return
+                    }
+                    PinGuard.CheckResult.OK -> {}
                 }
+            }
 
-                // All API endpoints require the 4-digit pairing PIN displayed on the TV
-                if (path.startsWith("/api/") && !pinOk) {
-                    sendJson(403, JSONObject().put("error", "Valid 4-digit TV pairing PIN required."))
-                    return
-                }
-
-                when {
-                    path == "/api/state" && method == "GET" -> sendJson(200, callbacks.getState().toJson())
-                    path == "/api/state" && method == "POST" -> {
-                        val patch = JSONObject(String(bodyBytes, Charsets.UTF_8))
-                        sendJson(200, callbacks.updateState(patch).toJson())
-                    }
-                    path == "/api/gust" && method == "POST" -> {
-                        callbacks.triggerGust()
-                        sendJson(200, JSONObject().put("ok", true))
-                    }
-                    path == "/api/camera/status" && method == "GET" -> sendJson(200, callbacks.getCameraStatus())
-                    path == "/api/camera/connect" && method == "POST" -> {
-                        val body = JSONObject(String(bodyBytes, Charsets.UTF_8))
-                        val cfg = TapoConfig(
-                            host = body.optString("host", "").trim(),
-                            port = body.optInt("port", 554),
-                            username = body.optString("username", "").trim(),
-                            password = body.optString("password", ""),
-                            stream = if (body.optString("stream") == "stream2") "stream2" else "stream1",
-                        )
-                        vault.saveTapoConfig(cfg)
-                        sendJson(200, callbacks.connectTapo(cfg))
-                    }
-                    path == "/api/camera/disconnect" && method == "POST" -> {
-                        sendJson(200, callbacks.disconnectTapo())
-                    }
-                    path == "/api/snapshot.jpg" && method == "GET" -> {
-                        val jpg = callbacks.captureSnapshotJpeg()
-                        if (jpg != null) send(200, "OK", "image/jpeg", jpg)
-                        else sendJson(500, JSONObject().put("error", "No frame available yet."))
-                    }
-                    path == "/api/secrets" && method == "GET" -> sendJson(200, vault.getAiSecretSummary())
-                    path == "/api/secrets" && method == "POST" -> {
-                        val body = JSONObject(String(bodyBytes, Charsets.UTF_8))
-                        val apiKey = body.optString("apiKey", "").trim()
-                        val provider = SecretUtils.detectProvider(apiKey)
-                            ?: return sendJson(400, JSONObject().put("error", "Expected Gemini (AIza...) or OpenAI (sk-...) key."))
-                        vault.saveApiKey(provider, apiKey)
-                        sendJson(200, JSONObject().put("ok", true).put("secrets", vault.getAiSecretSummary()))
-                    }
-                    path == "/api/secrets" && method == "DELETE" -> {
-                        vault.clearApiKeys()
-                        sendJson(200, JSONObject().put("ok", true).put("secrets", vault.getAiSecretSummary()))
-                    }
-                    path == "/api/twin/generate" && method == "POST" -> {
-                        val body = JSONObject(String(bodyBytes, Charsets.UTF_8))
-                        val intensity = body.optString("intensity", "cozy")
-                        val rawKey = body.optString("apiKey", "").trim()
-                        val saveKey = body.optBoolean("saveKey", false)
-
-                        val resolved: Pair<String, String> = if (rawKey.isNotEmpty()) {
-                            val prov = SecretUtils.detectProvider(rawKey) ?: "gemini"
-                            if (saveKey) vault.saveApiKey(prov, rawKey)
-                            prov to rawKey
-                        } else {
-                            vault.resolveApiKey()
-                                ?: return sendJson(400, JSONObject().put("error", "Paste a Gemini (AIza...) or OpenAI (sk-...) key first."))
+            when {
+                path == "/api/events" && method == "GET" -> {
+                    keepOpenSse = true
+                    socket.soTimeout = 0
+                    val head = "HTTP/1.1 200 OK\r\n" +
+                        "Content-Type: text/event-stream; charset=utf-8\r\n" +
+                        "Cache-Control: no-cache\r\n" +
+                        "Connection: keep-alive\r\n\r\n"
+                    output.write(head.toByteArray(Charsets.US_ASCII))
+                    output.write("event: state\ndata: ${callbacks.getState().toJson()}\n\n".toByteArray(Charsets.UTF_8))
+                    output.write("event: camera\ndata: ${callbacks.getCameraStatus()}\n\n".toByteArray(Charsets.UTF_8))
+                    output.flush()
+                    sseClients.add(output)
+                    // Keep thread alive with periodic SSE keepalive comments until disconnect
+                    while (running && !socket.isClosed) {
+                        try {
+                            Thread.sleep(20_000L)
+                            synchronized(output) {
+                                output.write(": keepalive\n\n".toByteArray(Charsets.US_ASCII))
+                                output.flush()
+                            }
+                        } catch (_: Exception) {
+                            break
                         }
+                    }
+                    sseClients.remove(output)
+                }
+                path == "/api/state" && method == "GET" -> sendJson(200, callbacks.getState().toJson())
+                path == "/api/state" && method == "POST" -> {
+                    val patch = JSONObject(String(bodyBytes, Charsets.UTF_8))
+                    val next = callbacks.updateState(patch)
+                    sendJson(200, next.toJson())
+                }
+                path == "/api/gust" && method == "POST" -> {
+                    callbacks.triggerGust()
+                    sendJson(200, JSONObject().put("ok", true))
+                }
+                path == "/api/camera/status" && method == "GET" -> sendJson(200, callbacks.getCameraStatus())
+                path == "/api/camera/connect" && method == "POST" -> {
+                    val body = JSONObject(String(bodyBytes, Charsets.UTF_8))
+                    val cfg = TapoConfig(
+                        host = body.optString("host", "").trim(),
+                        port = body.optInt("port", 554),
+                        username = body.optString("username", "").trim(),
+                        password = body.optString("password", ""),
+                        stream = if (body.optString("stream") == "stream2") "stream2" else "stream1",
+                        autoFallbackSubstream = body.optBoolean("autoFallbackSubstream", true),
+                    )
+                    vault.saveTapoConfig(cfg)
+                    sendJson(200, callbacks.connectTapo(cfg))
+                }
+                path == "/api/camera/disconnect" && method == "POST" -> sendJson(200, callbacks.disconnectTapo())
+                path == "/api/snapshot.jpg" && method == "GET" -> {
+                    val jpg = callbacks.captureSnapshotJpeg()
+                    if (jpg != null) send(200, "OK", "image/jpeg", jpg)
+                    else sendJson(500, JSONObject().put("error", "No frame available yet."))
+                }
+                path == "/api/secrets" && method == "GET" -> sendJson(200, vault.getAiSecretSummary())
+                path == "/api/secrets" && method == "POST" -> {
+                    val body = JSONObject(String(bodyBytes, Charsets.UTF_8))
+                    val apiKey = body.optString("apiKey", "").trim()
+                    val provider = SecretUtils.detectProvider(apiKey)
+                        ?: return sendJson(400, JSONObject().put("error", "Expected Gemini (AIza...) or OpenAI (sk-...) key."))
+                    vault.saveApiKey(provider, apiKey)
+                    sendJson(200, JSONObject().put("ok", true).put("secrets", vault.getAiSecretSummary()))
+                }
+                path == "/api/secrets" && method == "DELETE" -> {
+                    vault.clearApiKeys()
+                    sendJson(200, JSONObject().put("ok", true).put("secrets", vault.getAiSecretSummary()))
+                }
+                path == "/api/twin/generate" && method == "POST" -> {
+                    val body = JSONObject(String(bodyBytes, Charsets.UTF_8))
+                    val slot = if (body.optString("slot") == "night") "night" else "day"
+                    val intensity = body.optString("intensity", "cozy")
+                    val rawKey = body.optString("apiKey", "").trim()
+                    val saveKey = body.optBoolean("saveKey", false)
 
-                        val snap = callbacks.captureSnapshotJpeg()
-                            ?: return sendJson(500, JSONObject().put("error", "Could not capture TV frame."))
-                        val result = AiSnowClient.generateSnowTwin(
-                            imageBytes = snap,
-                            mimeType = "image/jpeg",
-                            intensity = intensity,
-                            apiKey = resolved.second,
-                            preferredProvider = resolved.first,
-                        )
+                    val resolved: Pair<String, String> = if (rawKey.isNotEmpty()) {
+                        val prov = SecretUtils.detectProvider(rawKey) ?: "gemini"
+                        if (saveKey) vault.saveApiKey(prov, rawKey)
+                        prov to rawKey
+                    } else {
+                        vault.resolveApiKey()
+                            ?: return sendJson(400, JSONObject().put("error", "Paste a Gemini (AIza...) or OpenAI (sk-...) key first."))
+                    }
+
+                    val snap = callbacks.captureSnapshotJpeg()
+                        ?: return sendJson(500, JSONObject().put("error", "Could not capture TV frame."))
+                    val result = AiSnowClient.generateSnowTwin(
+                        imageBytes = snap,
+                        mimeType = "image/jpeg",
+                        intensity = intensity,
+                        timeOfDay = slot,
+                        apiKey = resolved.second,
+                        preferredProvider = resolved.first,
+                    )
+                    if (slot == "night") {
+                        File(context.filesDir, "snow-twin-night.img").writeBytes(result.bytes)
+                    } else {
                         File(context.filesDir, "base-snapshot.img").writeBytes(snap)
                         File(context.filesDir, "snow-twin.img").writeBytes(result.bytes)
-                        callbacks.onTwinUpdated()
-                        sendJson(
-                            200,
-                            JSONObject()
-                                .put("ok", true)
-                                .put("provider", result.provider)
-                                .put("savedToVault", rawKey.isNotEmpty() && saveKey),
-                        )
                     }
-                    path == "/api/twin/upload" && method == "POST" -> {
-                        val body = JSONObject(String(bodyBytes, Charsets.UTF_8))
-                        val dataUrl = body.optString("snowDataUrl", "")
-                        val comma = dataUrl.indexOf(',')
-                        val b64 = if (comma >= 0) dataUrl.substring(comma + 1) else dataUrl
-                        val snowBytes = Base64.decode(b64, Base64.DEFAULT)
-                        if (snowBytes.isEmpty()) {
-                            sendJson(400, JSONObject().put("error", "Invalid image data."))
-                            return
-                        }
+                    callbacks.onTwinUpdated(slot)
+                    sendJson(
+                        200,
+                        JSONObject()
+                            .put("ok", true)
+                            .put("slot", slot)
+                            .put("provider", result.provider)
+                            .put("savedToVault", rawKey.isNotEmpty() && saveKey),
+                    )
+                }
+                path == "/api/twin/upload" && method == "POST" -> {
+                    val body = JSONObject(String(bodyBytes, Charsets.UTF_8))
+                    val slot = if (body.optString("slot") == "night") "night" else "day"
+                    val dataUrl = body.optString("snowDataUrl", "")
+                    val comma = dataUrl.indexOf(',')
+                    val b64 = if (comma >= 0) dataUrl.substring(comma + 1) else dataUrl
+                    val snowBytes = Base64.decode(b64, Base64.DEFAULT)
+                    if (snowBytes.isEmpty()) {
+                        sendJson(400, JSONObject().put("error", "Invalid image data."))
+                        return
+                    }
+                    if (slot == "night") {
+                        File(context.filesDir, "snow-twin-night.img").writeBytes(snowBytes)
+                    } else {
                         callbacks.captureSnapshotJpeg()?.let {
                             File(context.filesDir, "base-snapshot.img").writeBytes(it)
                         }
                         File(context.filesDir, "snow-twin.img").writeBytes(snowBytes)
-                        callbacks.onTwinUpdated()
-                        sendJson(200, JSONObject().put("ok", true))
                     }
-                    path == "/api/twin" && method == "DELETE" -> {
+                    callbacks.onTwinUpdated(slot)
+                    sendJson(200, JSONObject().put("ok", true).put("slot", slot))
+                }
+                path == "/api/twin" && method == "DELETE" -> {
+                    val slotParam = query["slot"] ?: "all"
+                    if (slotParam == "day" || slotParam == "all") {
                         File(context.filesDir, "snow-twin.img").delete()
                         File(context.filesDir, "base-snapshot.img").delete()
-                        callbacks.onTwinUpdated()
-                        sendJson(200, JSONObject().put("ok", true))
                     }
-                    else -> sendJson(404, JSONObject().put("error", "Not found"))
+                    if (slotParam == "night" || slotParam == "all") {
+                        File(context.filesDir, "snow-twin-night.img").delete()
+                    }
+                    callbacks.onTwinUpdated(slotParam)
+                    sendJson(200, JSONObject().put("ok", true))
                 }
-            } catch (e: Exception) {
-                sendJson(500, JSONObject().put("error", SecretUtils.scrubSecrets(e.message ?: "Server error")))
+                else -> sendJson(404, JSONObject().put("error", "Not found"))
+            }
+        } catch (e: Exception) {
+            try {
+                val msg = JSONObject().put("error", SecretUtils.scrubSecrets(e.message ?: "Server error")).toString().toByteArray(Charsets.UTF_8)
+                val head = "HTTP/1.1 500 Error\r\nContent-Type: application/json\r\nContent-Length: ${msg.size}\r\nConnection: close\r\n\r\n"
+                socket.getOutputStream().write(head.toByteArray(Charsets.US_ASCII))
+                socket.getOutputStream().write(msg)
+                socket.getOutputStream().flush()
+            } catch (_: Exception) {}
+        } finally {
+            if (!keepOpenSse) {
+                try { socket.close() } catch (_: Exception) {}
+            } else {
+                try { socket.close() } catch (_: Exception) {}
             }
         }
     }

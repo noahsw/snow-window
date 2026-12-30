@@ -17,7 +17,7 @@ import org.json.JSONObject
 
 /**
  * Hardware-accelerated RTSP over TCP player using Media3 ExoPlayer.
- * Renders directly to an OpenGL SurfaceTexture Surface with zero CPU frame copies.
+ * Supports automatic stream1 -> stream2 fallback when dual Sony TVs share one Tapo C120.
  */
 @OptIn(UnstableApi::class)
 class TapoRtspPlayer(
@@ -30,6 +30,7 @@ class TapoRtspPlayer(
     private var currentConfig: TapoConfig? = null
     private var shouldRun = false
     private var reconnectAttempt = 0
+    private var fallbackActive = false
     private var reconnectRunnable: Runnable? = null
 
     @Volatile var status: String = "disconnected"
@@ -60,6 +61,7 @@ class TapoRtspPlayer(
             currentConfig = config
             shouldRun = true
             reconnectAttempt = 0
+            fallbackActive = false
             lastError = ""
             startPlayer()
         }
@@ -68,6 +70,7 @@ class TapoRtspPlayer(
     fun disconnect() {
         mainHandler.post {
             disconnectInternal(keepConfig = false)
+            fallbackActive = false
             emitStatus()
         }
     }
@@ -79,17 +82,22 @@ class TapoRtspPlayer(
         }
     }
 
-    fun getStatusJson(): JSONObject = JSONObject().apply {
-        put("status", status)
-        put("connected", status == "live")
-        put("host", currentConfig?.host ?: "")
-        put("port", currentConfig?.port ?: 554)
-        put("username", currentConfig?.username ?: "")
-        put("stream", currentConfig?.stream ?: "stream1")
-        put("redactedUrl", currentConfig?.redactedUrl() ?: "")
-        put("videoWidth", videoWidth)
-        put("videoHeight", videoHeight)
-        put("lastError", SecretUtils.scrubSecrets(lastError))
+    fun getStatusJson(): JSONObject {
+        val activeStream = if (fallbackActive) "stream2" else (currentConfig?.stream ?: "stream1")
+        return JSONObject().apply {
+            put("status", status)
+            put("connected", status == "live")
+            put("host", currentConfig?.host ?: "")
+            put("port", currentConfig?.port ?: 554)
+            put("username", currentConfig?.username ?: "")
+            put("stream", activeStream)
+            put("requestedStream", currentConfig?.stream ?: "stream1")
+            put("fallbackActive", fallbackActive)
+            put("redactedUrl", currentConfig?.redactedUrl(activeStream) ?: "")
+            put("videoWidth", videoWidth)
+            put("videoHeight", videoHeight)
+            put("lastError", SecretUtils.scrubSecrets(lastError))
+        }
     }
 
     private fun emitStatus() {
@@ -114,6 +122,7 @@ class TapoRtspPlayer(
         val cfg = currentConfig ?: return
         if (!shouldRun) return
 
+        val activeStream = if (fallbackActive) "stream2" else cfg.stream
         status = if (reconnectAttempt > 0) "reconnecting" else "connecting"
         emitStatus()
 
@@ -162,7 +171,7 @@ class TapoRtspPlayer(
             val rtspFactory = RtspMediaSource.Factory()
                 .setForceUseRtpTcp(true)
                 .setTimeoutMs(8_000L)
-            val mediaSource = rtspFactory.createMediaSource(MediaItem.fromUri(cfg.buildRtspUrl()))
+            val mediaSource = rtspFactory.createMediaSource(MediaItem.fromUri(cfg.buildRtspUrl(activeStream)))
             exo.setMediaSource(mediaSource)
             exo.prepare()
             exo.playWhenReady = true
@@ -182,6 +191,11 @@ class TapoRtspPlayer(
         val delays = longArrayOf(2000L, 4000L, 8000L, 15000L)
         val delay = delays[minOf(reconnectAttempt, delays.size - 1)]
         reconnectAttempt++
+
+        val cfg = currentConfig
+        if (cfg != null && cfg.autoFallbackSubstream && cfg.stream == "stream1" && !fallbackActive && reconnectAttempt >= 3) {
+            fallbackActive = true
+        }
         status = "reconnecting"
         emitStatus()
 

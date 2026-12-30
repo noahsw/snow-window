@@ -6,6 +6,7 @@ import java.net.URLEncoder
 data class SnowState(
     val source: String = "demo",          // "demo" | "tapo"
     val engineMode: String = "twin",      // "twin" | "shader"
+    val nightMode: String = "auto",       // "auto" | "day" | "night"
     val preset: String = "cozy",          // "flurries" | "cozy" | "storm" | "buildup" | "morning" | "custom"
     val groundSnow: Float = 0.78f,
     val snowfall: Float = 0.62f,
@@ -21,6 +22,7 @@ data class SnowState(
     val autoBuildup: Boolean = false,
     val autoBuildupMinutes: Float = 10f,
     val autoBuildupStartedAt: Long = 0L,
+    val autoNudgeFallback: Boolean = true,
     val audioEnabled: Boolean = false,
     val windVolume: Float = 0.55f,
     val fireplaceVolume: Float = 0.35f,
@@ -37,6 +39,7 @@ data class SnowState(
 
         val newSource = patch.optString("source", source).let { if (it == "tapo" || it == "demo") it else source }
         val newEngine = patch.optString("engineMode", engineMode).let { if (it == "twin" || it == "shader") it else engineMode }
+        val newNight = patch.optString("nightMode", nightMode).let { if (it in setOf("auto", "day", "night")) it else nightMode }
         val newPreset = patch.optString("preset", preset).let {
             if (it in setOf("flurries", "cozy", "storm", "buildup", "morning", "custom")) it else preset
         }
@@ -57,6 +60,7 @@ data class SnowState(
         return copy(
             source = newSource,
             engineMode = newEngine,
+            nightMode = newNight,
             preset = newPreset,
             groundSnow = optUnit("groundSnow", groundSnow),
             snowfall = optUnit("snowfall", snowfall),
@@ -72,6 +76,7 @@ data class SnowState(
             autoBuildup = newBuildup,
             autoBuildupMinutes = newBuildupMins,
             autoBuildupStartedAt = newStartedAt,
+            autoNudgeFallback = if (patch.has("autoNudgeFallback")) patch.optBoolean("autoNudgeFallback", autoNudgeFallback) else autoNudgeFallback,
             audioEnabled = if (patch.has("audioEnabled")) patch.optBoolean("audioEnabled", audioEnabled) else audioEnabled,
             windVolume = optUnit("windVolume", windVolume),
             fireplaceVolume = optUnit("fireplaceVolume", fireplaceVolume),
@@ -81,6 +86,7 @@ data class SnowState(
     fun toJson(): JSONObject = JSONObject().apply {
         put("source", source)
         put("engineMode", engineMode)
+        put("nightMode", nightMode)
         put("preset", preset)
         put("groundSnow", groundSnow.toDouble())
         put("snowfall", snowfall.toDouble())
@@ -96,6 +102,7 @@ data class SnowState(
         put("autoBuildup", autoBuildup)
         put("autoBuildupMinutes", autoBuildupMinutes.toDouble())
         put("autoBuildupStartedAt", if (autoBuildupStartedAt > 0L) autoBuildupStartedAt else JSONObject.NULL)
+        put("autoNudgeFallback", autoNudgeFallback)
         put("audioEnabled", audioEnabled)
         put("windVolume", windVolume.toDouble())
         put("fireplaceVolume", fireplaceVolume.toDouble())
@@ -137,10 +144,12 @@ data class TapoConfig(
     val username: String = "",
     val password: String = "",
     val stream: String = "stream1",
+    val autoFallbackSubstream: Boolean = true,
 ) {
-    fun buildRtspUrl(): String {
+    fun buildRtspUrl(overrideStream: String? = null): String {
         val cleanHost = host.trim()
-        val cleanStream = if (stream == "stream2") "stream2" else "stream1"
+        val chosen = overrideStream ?: stream
+        val cleanStream = if (chosen == "stream2") "stream2" else "stream1"
         val auth = if (username.isNotBlank()) {
             val u = URLEncoder.encode(username.trim(), "UTF-8").replace("+", "%20")
             val p = URLEncoder.encode(password, "UTF-8").replace("+", "%20")
@@ -149,9 +158,10 @@ data class TapoConfig(
         return "rtsp://$auth$cleanHost:$port/$cleanStream"
     }
 
-    fun redactedUrl(): String {
+    fun redactedUrl(overrideStream: String? = null): String {
         if (host.isBlank()) return ""
-        val cleanStream = if (stream == "stream2") "stream2" else "stream1"
+        val chosen = overrideStream ?: stream
+        val cleanStream = if (chosen == "stream2") "stream2" else "stream1"
         val auth = if (username.isNotBlank()) "${username.trim()}:***@" else ""
         return "rtsp://$auth${host.trim()}:$port/$cleanStream"
     }

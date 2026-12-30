@@ -9,12 +9,12 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * Encrypted local key-value store (AES-256-GCM) inside app-private filesDir.
- * Stores optional Tapo camera credentials, optional AI API keys, and pairing PIN.
+ * Encrypted local store (AES-256-GCM) inside app-private filesDir plus plain state.json persistence.
  */
 class LocalVault(private val dir: File) {
     private val keyFile = File(dir, ".vault-key")
     private val storeFile = File(dir, "vault.enc.json")
+    private val stateFile = File(dir, "state.json")
     private val lock = Any()
 
     init {
@@ -93,11 +93,38 @@ class LocalVault(private val dir: File) {
         writeAll(m)
     }
 
+    fun saveState(state: SnowState) = synchronized(lock) {
+        try {
+            val tmp = File(dir, "state.json.tmp")
+            tmp.writeText(state.toJson().toString())
+            tmp.renameTo(stateFile)
+        } catch (_: Exception) {}
+    }
+
+    fun loadState(): SnowState = synchronized(lock) {
+        if (!stateFile.exists()) return SnowState()
+        return try {
+            SnowState().applyJsonPatch(JSONObject(stateFile.readText()))
+        } catch (_: Exception) {
+            SnowState()
+        }
+    }
+
     fun getOrCreatePairingPin(): String = synchronized(lock) {
         val existing = readAll()["pairing_pin"]
         if (!existing.isNullOrBlank() && existing.length == 4) return existing
+        return rotatePairingPinLocked()
+    }
+
+    fun rotatePairingPin(): String = synchronized(lock) {
+        rotatePairingPinLocked()
+    }
+
+    private fun rotatePairingPinLocked(): String {
         val pin = (1000 + SecureRandom().nextInt(9000)).toString()
-        put("pairing_pin", pin)
+        val m = readAll()
+        m["pairing_pin"] = pin
+        writeAll(m)
         return pin
     }
 
@@ -154,6 +181,7 @@ class LocalVault(private val dir: File) {
             .put("username", cfg.username)
             .put("password", cfg.password)
             .put("stream", cfg.stream)
+            .put("autoFallbackSubstream", cfg.autoFallbackSubstream)
         put("tapo_cfg", obj.toString())
     }
 
@@ -167,6 +195,7 @@ class LocalVault(private val dir: File) {
                 username = obj.optString("username", ""),
                 password = obj.optString("password", ""),
                 stream = obj.optString("stream", "stream1"),
+                autoFallbackSubstream = obj.optBoolean("autoFallbackSubstream", true),
             )
         } catch (_: Exception) {
             null

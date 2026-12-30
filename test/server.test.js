@@ -28,29 +28,50 @@ test('Snow Window HTTP API and views work end-to-end', async () => {
     }
 
     // Demo assets exist and serve as JPEG
-    for (const asset of ['/assets/demo-clear.jpg', '/assets/demo-snow.jpg']) {
+    for (const asset of ['/assets/demo-clear.jpg', '/assets/demo-snow.jpg', '/assets/demo-snow-night.jpg']) {
       const res = await fetch(`${base}${asset}`);
       assert.equal(res.status, 200);
       assert.equal(res.headers.get('content-type'), 'image/jpeg');
     }
 
-    // State read, clamp, persist
+    // State read, clamp, persist (including v1.1 nightMode & autoNudgeFallback)
     const s0 = await (await fetch(`${base}/api/state`)).json();
     assert.equal(s0.source, 'demo');
     assert.equal(s0.engineMode, 'twin');
+    assert.equal(s0.nightMode, 'auto');
+    assert.equal(s0.autoNudgeFallback, true);
 
     const s1 = await (
       await fetch(`${base}/api/state`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ groundSnow: 4.5, wind: -9, frost: 0.44, preset: 'storm' }),
+        body: JSON.stringify({
+          groundSnow: 4.5,
+          wind: -9,
+          frost: 0.44,
+          preset: 'storm',
+          nightMode: 'night',
+          autoNudgeFallback: false,
+        }),
       })
     ).json();
     assert.equal(s1.groundSnow, 1);
     assert.equal(s1.wind, -1);
     assert.equal(s1.frost, 0.44);
     assert.equal(s1.preset, 'storm');
+    assert.equal(s1.nightMode, 'night');
+    assert.equal(s1.autoNudgeFallback, false);
     assert.ok(fs.existsSync(path.join(tmpDir, 'state.json')));
+
+    const sInvalid = await (
+      await fetch(`${base}/api/state`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ nightMode: 'invalid-mode', autoNudgeFallback: true }),
+      })
+    ).json();
+    assert.equal(sInvalid.nightMode, 'night');
+    assert.equal(sInvalid.autoNudgeFallback, true);
 
     // Network info returns valid QR SVGs
     const net = await (await fetch(`${base}/api/network`)).json();
@@ -59,6 +80,8 @@ test('Snow Window HTTP API and views work end-to-end', async () => {
     assert.ok(net.remoteUrl.endsWith('/remote'));
     assert.ok(net.tvQrSvg.includes('<svg'));
     assert.ok(net.remoteQrSvg.includes('<svg'));
+    assert.equal(net.hasCustomDayTwin, false);
+    assert.equal(net.hasCustomNightTwin, false);
 
     // Mask upload / get / delete
     const mUp = await (
@@ -75,21 +98,46 @@ test('Snow Window HTTP API and views work end-to-end', async () => {
     await fetch(`${base}/api/mask`, { method: 'DELETE' });
     assert.equal((await fetch(`${base}/api/mask`)).status, 404);
 
-    // AI Snow Twin manual upload / get / delete
-    const tUp = await (
+    // Demo night twin fallback
+    const nightDemoRes = await fetch(`${base}/api/twin/snow?slot=night`);
+    assert.equal(nightDemoRes.status, 200);
+    assert.equal(nightDemoRes.headers.get('content-type'), 'image/jpeg');
+
+    // AI Snow Twin manual upload / get / delete with independent day & night slots
+    const tUpDay = await (
       await fetch(`${base}/api/twin/upload`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ snowDataUrl: TINY_PNG_DATA_URL, baseDataUrl: TINY_PNG_DATA_URL }),
+        body: JSON.stringify({ slot: 'day', snowDataUrl: TINY_PNG_DATA_URL, baseDataUrl: TINY_PNG_DATA_URL }),
       })
     ).json();
-    assert.equal(tUp.ok, true);
-    assert.equal(tUp.hasCustomTwin, true);
-    const tGet = await fetch(`${base}/api/twin/snow`);
-    assert.equal(tGet.status, 200);
-    assert.equal(tGet.headers.get('content-type'), 'image/png');
-    const tDel = await (await fetch(`${base}/api/twin`, { method: 'DELETE' })).json();
-    assert.equal(tDel.hasCustomTwin, false);
+    assert.equal(tUpDay.ok, true);
+    assert.equal(tUpDay.hasCustomTwin, true);
+    const tGetDay = await fetch(`${base}/api/twin/snow`);
+    assert.equal(tGetDay.status, 200);
+    assert.equal(tGetDay.headers.get('content-type'), 'image/png');
+
+    const tUpNight = await (
+      await fetch(`${base}/api/twin/upload`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ slot: 'night', snowDataUrl: TINY_PNG_DATA_URL }),
+      })
+    ).json();
+    assert.equal(tUpNight.ok, true);
+    assert.equal(tUpNight.slot, 'night');
+    const netBoth = await (await fetch(`${base}/api/network`)).json();
+    assert.equal(netBoth.hasCustomDayTwin, true);
+    assert.equal(netBoth.hasCustomNightTwin, true);
+
+    // Deleting night slot keeps day slot intact
+    const tDelNight = await (await fetch(`${base}/api/twin?slot=night`, { method: 'DELETE' })).json();
+    assert.equal(tDelNight.hasCustomDayTwin, true);
+    assert.equal(tDelNight.hasCustomNightTwin, false);
+    const tDelAll = await (await fetch(`${base}/api/twin`, { method: 'DELETE' })).json();
+    assert.equal(tDelAll.hasCustomTwin, false);
+    assert.equal(tDelAll.hasCustomDayTwin, false);
+    assert.equal(tDelAll.hasCustomNightTwin, false);
 
     // Camera status never exposes password even after connect attempt
     await fetch(`${base}/api/camera/connect`, {

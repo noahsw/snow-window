@@ -19,13 +19,14 @@ import android.widget.TextView
 import org.json.JSONObject
 
 /**
- * Standalone fullscreen Sony Android TV / Google TV activity.
- * Runs hardware RTSP decode -> OpenGL ES 3.0 1080p60 snow renderer -> Sony X1/XR 4K upscale.
- * Controlled via Sony remote D-pad OR the QR-paired phone setup & couch remote.
+ * Standalone fullscreen Sony Android TV / Google TV activity (v1.1).
+ * Features persistent state, Day/Night Twins, OLED scene-lit snowflakes, nudge auto-fallback,
+ * live SSE phone sync, PIN rotation, and Sony remote D-pad controls.
  */
 class MainActivity : Activity() {
     private val uiHandler = Handler(Looper.getMainLooper())
     private lateinit var vault: LocalVault
+    private lateinit var pinGuard: PinGuard
     private lateinit var glView: GLSurfaceView
     private lateinit var renderer: SnowRenderer
     private lateinit var rtspPlayer: TapoRtspPlayer
@@ -35,6 +36,7 @@ class MainActivity : Activity() {
     private lateinit var qrCard: LinearLayout
     private lateinit var qrImage: ImageView
     private lateinit var qrUrlText: TextView
+    private lateinit var qrPinHint: TextView
     private lateinit var hudBar: LinearLayout
     private lateinit var toastPill: TextView
 
@@ -50,7 +52,9 @@ class MainActivity : Activity() {
         hideSystemUi()
 
         vault = LocalVault(filesDir)
+        state = vault.loadState()
         val pairingPin = vault.getOrCreatePairingPin()
+        pinGuard = PinGuard(pairingPin)
         audioSynth = WinterAudioSynth()
 
         val root = FrameLayout(this).apply { setBackgroundColor(Color.parseColor("#0D1117")) }
@@ -62,8 +66,12 @@ class MainActivity : Activity() {
         }
 
         rtspPlayer = TapoRtspPlayer(this) { statusJson ->
+            if (::webServer.isInitialized) webServer.broadcastEvent("camera", statusJson)
             val stStr = statusJson.optString("status")
-            if (stStr == "live") showToast("Tapo C120 live")
+            if (stStr == "live") {
+                val fb = statusJson.optBoolean("fallbackActive", false)
+                showToast(if (fb) "Tapo C120 live (stream2)" else "Tapo C120 live")
+            }
         }
 
         renderer = SnowRenderer(
@@ -73,12 +81,29 @@ class MainActivity : Activity() {
                 val s = state
                 audioSynth.update(s.audioEnabled, wind, s.windVolume, s.fireplaceVolume, gust)
             },
+            onAlignmentChange = { res, consecutiveNudged ->
+                if (::webServer.isInitialized) {
+                    webServer.broadcastEvent(
+                        "alignment",
+                        JSONObject()
+                            .put("status", res.status)
+                            .put("score", res.score.toDouble())
+                            .put("dxPx", res.dxPx.toDouble())
+                            .put("dyPx", res.dyPx.toDouble()),
+                    )
+                }
+                if (consecutiveNudged >= 2 && state.autoNudgeFallback && state.engineMode == "twin") {
+                    applyState(state.copy(engineMode = "shader"), announce = false)
+                    showToast("Camera moved — switched to Shader mode")
+                }
+            },
+            onVideoSizeRef = rtspPlayer,
         )
+        renderer.updateState(state)
         glView.setRenderer(renderer)
         glView.renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
         root.addView(glView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
 
-        // Build native frosted overlays
         qrCard = buildQrCard(pairingPin)
         root.addView(
             qrCard,
@@ -115,11 +140,10 @@ class MainActivity : Activity() {
 
         setContentView(root)
 
-        // Start embedded PIN-paired setup & remote server
         webServer = TvWebServer(
             context = this,
             vault = vault,
-            pairingPin = pairingPin,
+            pinGuard = pinGuard,
             callbacks = object : TvWebServer.Callbacks {
                 override fun getState(): SnowState = state
                 override fun updateState(patch: JSONObject): SnowState {
@@ -146,32 +170,45 @@ class MainActivity : Activity() {
                     return rtspPlayer.getStatusJson()
                 }
                 override fun captureSnapshotJpeg(): ByteArray? = renderer.captureSnapshotJpeg(glView)
-                override fun onTwinUpdated() {
+                override fun onTwinUpdated(slot: String) {
                     renderer.requestTwinReload()
-                    applyState(state.copy(engineMode = "twin"), announce = false)
-                    showToast("Snow Twin updated!")
+                    val patch = if (slot == "night") state.copy(engineMode = "twin", nightMode = "night") else state.copy(engineMode = "twin")
+                    applyState(patch, announce = false)
+                    showToast(if (slot == "night") "Night Snow Twin updated!" else "Day Snow Twin updated!")
                 }
             },
         )
         webServer.start()
-
-        // Render scannable QR code on TV for first-run phone pairing
-        val pairUrl = webServer.getPairingUrl()
-        qrImage.setImageBitmap(QrMatrix.toBitmap(pairUrl, dp(164), 3))
-        qrUrlText.text = pairUrl.substringBefore("?") + "\nPIN: $pairingPin"
+        refreshQrUi(pairingPin)
         showQr(autoHideMs = 25_000L)
 
-        // Restore saved Tapo C120 connection automatically on launch
         vault.loadTapoConfig()?.takeIf { it.host.isNotBlank() }?.let { saved ->
             rtspPlayer.connect(saved)
             applyState(state.copy(source = "tapo"), announce = false)
         }
     }
 
+    private fun refreshQrUi(pin: String) {
+        val pairUrl = webServer.getPairingUrl()
+        qrImage.setImageBitmap(QrMatrix.toBitmap(pairUrl, dp(164), 3))
+        qrUrlText.text = pairUrl.substringBefore("?") + "\nPIN: $pin"
+        qrPinHint.text = "Down toggles QR • PIN $pin"
+    }
+
+    private fun rotatePin() {
+        val newPin = vault.rotatePairingPin()
+        webServer.updatePin(newPin)
+        refreshQrUi(newPin)
+        showQr(autoHideMs = 30_000L)
+        showToast("New pairing PIN: $newPin")
+    }
+
     private fun applyState(next: SnowState, announce: Boolean) {
         state = next
+        vault.saveState(next)
         renderer.updateState(next)
         audioSynth.update(next.audioEnabled, next.wind, next.windVolume, next.fireplaceVolume, renderer.currentGust())
+        if (::webServer.isInitialized) webServer.broadcastEvent("state", next.toJson())
         if (announce) {
             val label = SnowPresets.byId(next.preset)?.label ?: next.preset
             showToast(label)
@@ -183,6 +220,16 @@ class MainActivity : Activity() {
         val idx = list.indexOfFirst { it.id == state.preset }.let { if (it < 0) 1 else it }
         val nextPreset = list[(idx + delta + list.size) % list.size]
         applyState(nextPreset.apply(state), announce = true)
+    }
+
+    private fun cycleNightMode() {
+        val nextMode = when (state.nightMode) {
+            "auto" -> "day"
+            "day" -> "night"
+            else -> "auto"
+        }
+        applyState(state.copy(nightMode = nextMode), announce = false)
+        showToast("Lighting: ${nextMode.replaceFirstChar { it.uppercase() }}")
     }
 
     private fun showHud() {
@@ -236,14 +283,8 @@ class MainActivity : Activity() {
                 showToast("Wind gust")
                 return true
             }
-            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_MENU -> {
-                showHud()
-                return true
-            }
-            KeyEvent.KEYCODE_DPAD_DOWN -> {
-                toggleQr()
-                return true
-            }
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_MENU -> { showHud(); return true }
+            KeyEvent.KEYCODE_DPAD_DOWN -> { toggleQr(); return true }
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
                 val nextBuildup = !state.autoBuildup
                 applyState(
@@ -322,6 +363,12 @@ class MainActivity : Activity() {
             typeface = Typeface.MONOSPACE
             gravity = Gravity.CENTER
         }
+        qrPinHint = TextView(this).apply {
+            text = "Down toggles QR • PIN $pin"
+            setTextColor(Color.parseColor("#E2A45B"))
+            textSize = 10f
+            setPadding(0, dp(4), 0, 0)
+        }
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -343,14 +390,7 @@ class MainActivity : Activity() {
                     topMargin = dp(8)
                 },
             )
-            addView(
-                TextView(context).apply {
-                    text = "Down key toggles QR • PIN $pin"
-                    setTextColor(Color.parseColor("#E2A45B"))
-                    textSize = 10f
-                    setPadding(0, dp(4), 0, 0)
-                },
-            )
+            addView(qrPinHint)
         }
     }
 
@@ -367,10 +407,10 @@ class MainActivity : Activity() {
         fun addBtn(label: String, accent: Boolean = false, onClick: () -> Unit) {
             val tv = TextView(this).apply {
                 text = label
-                textSize = 13f
+                textSize = 12f
                 setTextColor(if (accent) Color.parseColor("#17120B") else Color.parseColor("#F3F6FA"))
                 setTypeface(typeface, if (accent) Typeface.BOLD else Typeface.NORMAL)
-                setPadding(dp(14), dp(8), dp(14), dp(8))
+                setPadding(dp(11), dp(8), dp(11), dp(8))
                 isFocusable = true
                 isFocusableInTouchMode = true
                 val idleBg = pillBg(
@@ -390,7 +430,7 @@ class MainActivity : Activity() {
             bar.addView(
                 tv,
                 LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                    setMargins(dp(4), 0, dp(4), 0)
+                    setMargins(dp(3), 0, dp(3), 0)
                 },
             )
         }
@@ -399,10 +439,12 @@ class MainActivity : Activity() {
             addBtn(p.shortLabel) { applyState(p.apply(state), announce = true) }
         }
         addBtn("Gust", accent = true) { renderer.triggerGust(0.95f, if (state.wind >= 0f) 1f else -1f) }
+        addBtn("Day/Night") { cycleNightMode() }
         addBtn("Split") { applyState(state.copy(splitCompare = !state.splitCompare), announce = false) }
-        addBtn("Shader/Twin") { applyState(state.copy(engineMode = if (state.engineMode == "shader") "twin" else "shader"), announce = false) }
+        addBtn("Twin/Shd") { applyState(state.copy(engineMode = if (state.engineMode == "shader") "twin" else "shader"), announce = false) }
         addBtn("Audio") { applyState(state.copy(audioEnabled = !state.audioEnabled), announce = false); showToast(if (state.audioEnabled) "Audio on" else "Audio muted") }
-        addBtn("Phone QR") { toggleQr() }
+        addBtn("QR") { toggleQr() }
+        addBtn("New PIN") { rotatePin() }
         return bar
     }
 

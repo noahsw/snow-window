@@ -1,6 +1,7 @@
 import { SnowWindowEngine } from './snow-engine.js';
 import { WinterAudioEngine } from './audio.js';
 import { MaskPainter } from './mask-painter.js';
+import { MseTapoPlayer } from './mse-player.js';
 import { PRESET_LIST, AI_SNOW_PROMPT } from './presets.js';
 
 const CAST_GUIDES = {
@@ -44,13 +45,16 @@ const $ = (id) => document.getElementById(id);
 let engine;
 let audio;
 let painter;
+let msePlayer = null;
 let ws = null;
 let reconnectTimer = null;
 let toastTimer = null;
 let currentFps = 0;
-let cameraStatus = { status: 'disconnected', fps: 0, ffmpegAvailable: false };
+let cameraStatus = { status: 'disconnected', fps: 0, ffmpegAvailable: false, transport: 'fmp4' };
 let networkInfo = null;
 let hasCustomTwin = false;
+let hasCustomDayTwin = false;
+let hasCustomNightTwin = false;
 let isLoopback = true;
 let aiSecrets = {
   gemini: { configured: false, source: 'none', hint: null },
@@ -58,6 +62,7 @@ let aiSecrets = {
   anyConfigured: false,
   defaultProvider: null,
 };
+let wizardSlot = 'day';
 let wizardDepth = 'cozy';
 let wizardMethod = 'ai';
 let wizardSwitchKey = false;
@@ -65,6 +70,7 @@ let wizardSnapshotDataUrl = null;
 let state = {
   source: 'demo',
   engineMode: 'twin',
+  nightMode: 'auto',
   preset: 'cozy',
   groundSnow: 0.78,
   snowfall: 0.62,
@@ -80,6 +86,7 @@ let state = {
   autoBuildup: false,
   autoBuildupMinutes: 10,
   autoBuildupStartedAt: null,
+  autoNudgeFallback: true,
   audioEnabled: false,
   windVolume: 0.55,
   fireplaceVolume: 0.35,
@@ -203,8 +210,15 @@ function renderUiFromState() {
   $('rowLightingAdapt').classList.toggle('hidden', !isTwin);
   $('rowHorizon').classList.toggle('hidden', isTwin);
   $('engineHint').textContent = isTwin
-    ? 'Blends a camera-locked winter twin of your yard with live lighting tracking and real-time motion pass-through.'
-    : 'Real-time GPU surface shader — detects sky, flat horizontal railings, roofs, and lawn with zero API key needed.';
+    ? 'Blends camera-locked Day & Night winter twins with live lighting tracking, alignment recovery, and motion pass-through.'
+    : 'Multi-scale GPU surface shader — detects sky, flat horizontal railings, roofs, and lawn with zero API key needed.';
+
+  const nm = state.nightMode || 'auto';
+  document.querySelectorAll('#nightModeSeg .seg-btn').forEach((btn) => {
+    btn.classList.toggle('is-active', btn.dataset.night === nm);
+  });
+  const swNudge = $('swNudgeFallback');
+  if (swNudge) swNudge.checked = state.autoNudgeFallback !== false;
 
   // Sliders
   const bindVal = (slId, valId, value, fmt = pct) => {
@@ -273,7 +287,9 @@ async function loadNetworkInfo() {
   try {
     const res = await fetch('/api/network');
     networkInfo = await res.json();
-    hasCustomTwin = Boolean(networkInfo.hasCustomTwin);
+    hasCustomDayTwin = Boolean(networkInfo.hasCustomDayTwin ?? networkInfo.hasCustomTwin);
+    hasCustomNightTwin = Boolean(networkInfo.hasCustomNightTwin);
+    hasCustomTwin = hasCustomDayTwin;
     isLoopback = networkInfo.isLoopback !== false;
     if (networkInfo.aiSecrets) {
       aiSecrets = networkInfo.aiSecrets;
@@ -399,13 +415,36 @@ function closeTwinWizard() {
 
 async function reloadTwinAssets() {
   try {
-    if (hasCustomTwin) {
-      await engine.loadTwinUrls('/api/twin/snow', '/api/twin/base');
+    if (!hasCustomDayTwin && !hasCustomNightTwin) {
+      await engine.loadDemoAssets('/assets/demo-clear.jpg', '/assets/demo-snow.jpg', '/assets/demo-snow-night.jpg');
     } else {
-      await engine.loadDemoAssets('/assets/demo-clear.jpg', '/assets/demo-snow.jpg');
+      const dayUrl = hasCustomDayTwin ? '/api/twin/snow?slot=day' : '/assets/demo-snow.jpg';
+      const baseUrl = hasCustomDayTwin ? '/api/twin/base?slot=day' : '/assets/demo-clear.jpg';
+      const nightUrl = hasCustomNightTwin ? '/api/twin/snow?slot=night' : '/assets/demo-snow-night.jpg';
+      await engine.loadTwinUrls(dayUrl, baseUrl, nightUrl);
     }
   } catch {
     // Keep existing texture
+  }
+}
+
+function syncMsePlayer() {
+  const wantMse = state.source === 'tapo' && cameraStatus.transport === 'fmp4' && MseTapoPlayer.isSupported();
+  if (wantMse) {
+    if (!msePlayer) {
+      msePlayer = new MseTapoPlayer({
+        onVideoReady: (video) => engine.setTapoVideoElement(video),
+        onError: () => {
+          if (msePlayer) { msePlayer.stop(); msePlayer = null; }
+          engine.setTapoVideoElement(null);
+        },
+      });
+      msePlayer.start();
+    }
+  } else if (msePlayer) {
+    msePlayer.stop();
+    msePlayer = null;
+    engine.setTapoVideoElement(null);
   }
 }
 
@@ -426,8 +465,11 @@ function connectWebSocket() {
     if (msg.type === 'init') {
       state = { ...state, ...msg.state };
       cameraStatus = msg.cameraStatus || cameraStatus;
-      hasCustomTwin = Boolean(msg.hasCustomTwin);
+      hasCustomDayTwin = Boolean(msg.hasCustomDayTwin ?? msg.hasCustomTwin);
+      hasCustomNightTwin = Boolean(msg.hasCustomNightTwin);
+      hasCustomTwin = hasCustomDayTwin;
       engine.setState(state);
+      syncMsePlayer();
       await reloadTwinAssets();
       if (msg.hasCustomMask) {
         painter.loadFromUrl('/api/mask');
@@ -437,6 +479,7 @@ function connectWebSocket() {
     } else if (msg.type === 'state' && msg.state) {
       state = { ...state, ...msg.state };
       engine.setState(state);
+      syncMsePlayer();
       syncAudioFromState();
       renderUiFromState();
     } else if (msg.type === 'gust') {
@@ -449,11 +492,20 @@ function connectWebSocket() {
       });
     } else if (msg.type === 'cameraStatus' && msg.status) {
       cameraStatus = msg.status;
+      syncMsePlayer();
       renderCameraStatus();
     } else if (msg.type === 'twinUpdated') {
-      hasCustomTwin = msg.source !== 'demo';
+      if (msg.source === 'demo') {
+        hasCustomDayTwin = Boolean(msg.hasCustomDayTwin);
+        hasCustomNightTwin = Boolean(msg.hasCustomNightTwin);
+      } else if (msg.slot === 'night') {
+        hasCustomNightTwin = true;
+      } else {
+        hasCustomDayTwin = true;
+      }
+      hasCustomTwin = hasCustomDayTwin;
       await reloadTwinAssets();
-      showToast(hasCustomTwin ? 'AI Snow Twin updated live' : 'Reverted to demo snow twin');
+      showToast(msg.source === 'demo' ? 'Reverted to demo snow twin' : `${msg.slot === 'night' ? 'Night' : 'Day'} Snow Twin updated live`);
     } else if (msg.type === 'maskUpdated') {
       if (msg.cleared) {
         painter.clear({ broadcast: false });
@@ -576,16 +628,22 @@ async function handleTwinFileUpload(file, { fromWizard = false } = {}) {
   try {
     const snowDataUrl = await readFileAsDataUrl(file);
     const baseDataUrl = (fromWizard && wizardSnapshotDataUrl) || engine.captureSnapshotDataUrl('image/jpeg', 0.9);
+    const slot = fromWizard ? wizardSlot : 'day';
     const res = await fetch('/api/twin/upload', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ snowDataUrl, baseDataUrl, intensity: 'custom' }),
+      body: JSON.stringify({ slot, snowDataUrl, baseDataUrl, intensity: 'custom' }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Upload failed');
-    hasCustomTwin = true;
+    if (slot === 'night') hasCustomNightTwin = true;
+    else hasCustomDayTwin = true;
+    hasCustomTwin = hasCustomDayTwin;
     await reloadTwinAssets();
-    sendPatch({ engineMode: 'twin' }, { immediate: true });
+    sendPatch({
+      engineMode: 'twin',
+      ...(slot === 'night' ? { nightMode: 'night' } : {}),
+    }, { immediate: true });
     if (fromWizard) {
       feedback.className = 'callout is-ok';
       feedback.textContent = 'Snow twin loaded and synced live to your Sony TV!';
@@ -715,6 +773,18 @@ function wireEvents() {
     });
   });
 
+  // Day/Auto/Night lighting mode & camera bump auto-fallback
+  document.querySelectorAll('#nightModeSeg .seg-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const mode = btn.dataset.night || 'auto';
+      sendPatch({ nightMode: mode }, { immediate: true });
+      showToast(mode === 'auto' ? 'Auto Day/Night lighting active' : `${mode === 'night' ? 'Night' : 'Day'} Snow Twin active`);
+    });
+  });
+  $('swNudgeFallback').addEventListener('change', (e) => {
+    sendPatch({ autoNudgeFallback: e.target.checked }, { immediate: true });
+  });
+
   // Source switching
   document.querySelectorAll('#sourceSeg .seg-btn').forEach((btn) => {
     btn.addEventListener('click', async () => {
@@ -734,7 +804,10 @@ function wireEvents() {
         return;
       }
       sendPatch({ source: src }, { immediate: true });
+      syncMsePlayer();
       if (src === 'demo') {
+        hasCustomDayTwin = false;
+        hasCustomNightTwin = false;
         hasCustomTwin = false;
         await reloadTwinAssets();
       }
@@ -750,6 +823,8 @@ function wireEvents() {
       stream: $('tapoStream').value,
       port: Number($('tapoPort').value) || 554,
       fps: Number($('tapoFps').value) || 24,
+      transport: $('tapoTransport').value || 'fmp4',
+      autoFallbackSubstream: $('tapoAutoFallback').checked,
     };
     const res = await fetch('/api/camera/connect', {
       method: 'POST',
@@ -758,14 +833,16 @@ function wireEvents() {
     });
     const status = await res.json();
     cameraStatus = status;
+    syncMsePlayer();
     renderCameraStatus();
     if (!res.ok) showToast(status.lastError || 'Tapo connect error');
-    else showToast('Connecting to Tapo 2K+ camera…');
+    else showToast(`Connecting via ${payload.transport === 'fmp4' ? 'H.264 zero-CPU' : 'MJPEG'}…`);
   });
 
   $('tapoDisconnectBtn').addEventListener('click', async () => {
     const res = await fetch('/api/camera/disconnect', { method: 'POST' });
     cameraStatus = await res.json();
+    syncMsePlayer();
     renderCameraStatus();
     sendPatch({ source: 'demo' }, { immediate: true });
   });
@@ -812,6 +889,13 @@ function wireEvents() {
   $('wizardRetakeBtn').addEventListener('click', () => {
     captureWizardSnapshot();
     showToast('Snapshot refreshed');
+  });
+
+  document.querySelectorAll('#wizardSlotSeg .seg-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      wizardSlot = btn.dataset.slot === 'night' ? 'night' : 'day';
+      document.querySelectorAll('#wizardSlotSeg .seg-btn').forEach((b) => b.classList.toggle('is-active', b === btn));
+    });
   });
 
   document.querySelectorAll('#wizardDepthSeg .seg-btn').forEach((btn) => {
@@ -880,15 +964,16 @@ function wireEvents() {
     }
 
     btn.disabled = true;
-    btn.textContent = 'Generating Snow Twin…';
+    btn.textContent = `Generating ${wizardSlot === 'night' ? 'Night' : 'Day'} Snow Twin…`;
     $('wizardDoneRow').classList.add('hidden');
     feedback.className = 'callout';
-    feedback.textContent = 'Transforming your single camera snapshot into drifted winter snow… (~10–20s)';
+    feedback.textContent = `Transforming your single camera snapshot into a ${wizardSlot} winter scene… (~10–20s)`;
 
     try {
       const snapshotDataUrl = wizardSnapshotDataUrl || engine.captureSnapshotDataUrl('image/jpeg', 0.92);
       const payload = {
         snapshotDataUrl,
+        slot: wizardSlot,
         intensity: wizardDepth,
         provider: useSaved ? aiSecrets.defaultProvider || 'auto' : detectKeyProviderClient(rawKey) || 'auto',
       };
@@ -905,7 +990,6 @@ function wireEvents() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Generation failed');
 
-      // Clear raw key from the input immediately after use
       $('wizardApiKeyInput').value = '';
       if (data.aiSecrets) {
         aiSecrets = data.aiSecrets;
@@ -915,13 +999,18 @@ function wireEvents() {
         updateDetectBadge();
       }
 
-      hasCustomTwin = true;
+      if (wizardSlot === 'night') hasCustomNightTwin = true;
+      else hasCustomDayTwin = true;
+      hasCustomTwin = hasCustomDayTwin;
       await reloadTwinAssets();
-      sendPatch({ engineMode: 'twin' }, { immediate: true });
+      sendPatch({
+        engineMode: 'twin',
+        ...(wizardSlot === 'night' ? { nightMode: 'night' } : {}),
+      }, { immediate: true });
       feedback.className = 'callout is-ok';
       feedback.textContent = data.savedToVault
-        ? 'Snow Twin created & synced live! Your key was saved encrypted locally (0600).'
-        : 'Snow Twin created & synced live! Your key was discarded from memory.';
+        ? `${wizardSlot === 'night' ? 'Night' : 'Day'} Snow Twin created & synced live! Key saved encrypted locally (0600).`
+        : `${wizardSlot === 'night' ? 'Night' : 'Day'} Snow Twin created & synced live! Key discarded from memory.`;
       $('wizardDoneRow').classList.remove('hidden');
     } catch (err) {
       feedback.className = 'callout is-warn';
@@ -970,11 +1059,13 @@ function wireEvents() {
   bindTwinDrop('wizardDropzone', 'wizardFileInput', true);
 
   $('resetTwinBtn').addEventListener('click', async () => {
-    await fetch('/api/twin', { method: 'DELETE' }).catch(() => {});
+    await fetch('/api/twin?slot=all', { method: 'DELETE' }).catch(() => {});
+    hasCustomDayTwin = false;
+    hasCustomNightTwin = false;
     hasCustomTwin = false;
     await reloadTwinAssets();
     $('wizardFeedback').classList.add('hidden');
-    showToast('Reverted to demo backyard snow twin');
+    showToast('Reverted to demo Day & Night snow twins');
   });
 
   // Sony TV & Remote tab
@@ -1056,6 +1147,12 @@ async function boot() {
       onError: () => {
         $('glError').classList.add('is-visible');
       },
+      onAlignmentChange: (res) => {
+        if (res.consecutiveNudged >= 2 && state.autoNudgeFallback && state.engineMode === 'twin') {
+          sendPatch({ engineMode: 'shader' }, { immediate: true });
+          showToast('Camera moved — switched to Shader mode. Regenerate Snow Twin when ready.');
+        }
+      },
     });
   } catch {
     $('glError').classList.add('is-visible');
@@ -1081,7 +1178,7 @@ async function boot() {
   });
 
   wireEvents();
-  await engine.loadDemoAssets('/assets/demo-clear.jpg', '/assets/demo-snow.jpg');
+  await engine.loadDemoAssets('/assets/demo-clear.jpg', '/assets/demo-snow.jpg', '/assets/demo-snow-night.jpg');
   engine.start();
   renderUiFromState();
   loadNetworkInfo();

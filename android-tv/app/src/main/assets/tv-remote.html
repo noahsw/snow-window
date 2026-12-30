@@ -48,6 +48,7 @@
   .btn.active { background: var(--surface-hi); border-color: rgba(255,255,255,0.28); }
   .btn:disabled { opacity: 0.5; }
   .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .row3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
   .sl-row { display: flex; flex-direction: column; gap: 6px; }
   .sl-head { display: flex; justify-content: space-between; font-size: 13px; }
   .sl-val { font-family: ui-monospace, Menlo, monospace; font-size: 12px; color: var(--muted); }
@@ -78,7 +79,7 @@
       <h1>Snow Window TV</h1>
       <div class="sub">Direct Sony TV Control &amp; Setup</div>
     </div>
-    <div class="badge"><span class="dot" id="connDot"></span><span id="connText">Ready</span></div>
+    <div class="badge"><span class="dot" id="connDot"></span><span id="connText">Connecting</span></div>
   </header>
 
   <section class="card hidden" id="pinCard">
@@ -87,6 +88,7 @@
       <label for="pinInput">Enter the 4-digit PIN displayed on your Sony TV</label>
       <input id="pinInput" type="number" inputmode="numeric" placeholder="e.g. 4821" />
     </div>
+    <div class="callout warn hidden" id="pinErr"></div>
     <button class="btn primary" id="savePinBtn" type="button">Pair With TV</button>
   </section>
 
@@ -114,7 +116,12 @@
     </div>
 
     <div class="card">
-      <div class="label">Display &amp; Sound</div>
+      <div class="label">Display, Lighting &amp; Sound</div>
+      <div class="row3">
+        <button class="btn" data-night="auto" type="button">Auto</button>
+        <button class="btn" data-night="day" type="button">Day</button>
+        <button class="btn" data-night="night" type="button">Night</button>
+      </div>
       <div class="row">
         <button class="btn" id="buildupBtn" type="button">Buildup Off</button>
         <button class="btn" id="splitBtn" type="button">Before / After</button>
@@ -133,6 +140,7 @@
     <div class="card">
       <div class="label">TP-Link Tapo C120 (Hardware RTSP)</div>
       <div class="callout" id="camStatus">Using built-in Demo Backyard until connected.</div>
+      <div class="callout hidden" id="alignStatus"></div>
       <div class="row">
         <div class="field"><label for="camHost">Camera IP</label><input id="camHost" type="text" placeholder="192.168.1.120" /></div>
         <div class="field"><label for="camStream">Quality</label><select id="camStream"><option value="stream1">2K+ (stream1)</option><option value="stream2">Sub (stream2)</option></select></div>
@@ -141,12 +149,13 @@
         <div class="field"><label for="camUser">Camera Account User</label><input id="camUser" type="text" placeholder="tapo_snow" autocomplete="off" /></div>
         <div class="field"><label for="camPass">Password</label><input id="camPass" type="password" placeholder="••••••••" autocomplete="off" /></div>
       </div>
+      <label class="radio-row"><input id="camFallback" type="checkbox" checked /><span><strong>Auto-fallback to stream2</strong><br/><span style="color:var(--muted);">Prevents dual Sony TVs from kicking each other off.</span></span></label>
       <div class="row">
         <button class="btn primary" id="camConnectBtn" type="button">Connect Tapo</button>
         <button class="btn" id="camDisconnectBtn" type="button">Use Demo</button>
       </div>
       <div class="callout">
-        <strong>In the Tapo app:</strong> Camera Settings → <strong>Advanced Settings → Camera Account</strong>. Create a local username &amp; password (separate from your TP-Link cloud login) and copy the IP from <strong>Device Info</strong>.
+        <strong>In the Tapo app:</strong> Camera Settings → <strong>Advanced Settings → Camera Account</strong>. Create a local username &amp; password and copy the IP from <strong>Device Info</strong>.
       </div>
     </div>
   </section>
@@ -163,14 +172,23 @@
     </div>
 
     <div class="card">
-      <div class="label">2. Generate Your Single Snow Twin</div>
-      <div class="field">
-        <label for="depthSel">Snow Depth</label>
-        <select id="depthSel">
-          <option value="light">Light Dusting</option>
-          <option value="cozy" selected>Cozy Blanket</option>
-          <option value="deep">Deep Blizzard</option>
-        </select>
+      <div class="label">2. Generate Day or Night Snow Twin</div>
+      <div class="row">
+        <div class="field">
+          <label for="slotSel">Twin Slot</label>
+          <select id="slotSel">
+            <option value="day" selected>Day Twin</option>
+            <option value="night">Night Twin (OLED)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="depthSel">Snow Depth</label>
+          <select id="depthSel">
+            <option value="light">Light Dusting</option>
+            <option value="cozy" selected>Cozy Blanket</option>
+            <option value="deep">Deep Blizzard</option>
+          </select>
+        </div>
       </div>
       <div class="callout hidden" id="keySavedBox"></div>
       <div id="keyEntryWrap" style="display:flex;flex-direction:column;gap:10px;">
@@ -186,7 +204,7 @@
       <div class="callout hidden" id="twinMsg"></div>
       <div class="row">
         <button class="btn" id="forgetKeyBtn" type="button">Forget Saved Key</button>
-        <button class="btn" id="resetTwinBtn" type="button">Use Demo Twin</button>
+        <button class="btn" id="resetTwinBtn" type="button">Use Demo Twins</button>
       </div>
     </div>
 
@@ -219,6 +237,7 @@ if (urlPin) sessionStorage.setItem('snow_pin', urlPin);
 let state = {};
 let secretInfo = { anyConfigured: false };
 let debounceTimer = null;
+let sse = null;
 
 function headers(extra = {}) {
   return { 'Content-Type': 'application/json', 'X-Snow-Pin': pin, ...extra };
@@ -226,17 +245,20 @@ function headers(extra = {}) {
 
 async function api(path, opts = {}) {
   const res = await fetch(path, opts);
-  if (res.status === 401 || res.status === 403) {
-    $('pinCard').classList.remove('hidden');
-    $('connDot').className = 'dot warn';
-    $('connText').textContent = 'PIN needed';
-    throw new Error('Enter the 4-digit PIN shown on your Sony TV.');
-  }
   const data = await res.json().catch(() => ({}));
+  if (res.status === 403 || res.status === 429) {
+    $('pinCard').classList.remove('hidden');
+    $('pinErr').classList.remove('hidden');
+    $('pinErr').textContent = data.error || 'Enter the 4-digit PIN shown on your Sony TV.';
+    $('connDot').className = 'dot warn';
+    $('connText').textContent = res.status === 429 ? 'Locked 60s' : 'PIN needed';
+    throw new Error(data.error || 'PIN error');
+  }
   if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
   $('pinCard').classList.add('hidden');
+  $('pinErr').classList.add('hidden');
   $('connDot').className = 'dot';
-  $('connText').textContent = 'Synced';
+  $('connText').textContent = 'Live Sync';
   return data;
 }
 
@@ -278,6 +300,19 @@ function renderState() {
   const twin = state.engineMode !== 'shader';
   $('engineBtn').classList.toggle('active', twin);
   $('engineBtn').textContent = twin ? 'AI Snow Twin' : 'Shader Mode';
+  const nm = state.nightMode || 'auto';
+  document.querySelectorAll('[data-night]').forEach((b) => b.classList.toggle('active', b.dataset.night === nm));
+}
+
+function renderCam(cam) {
+  const cbox = $('camStatus');
+  cbox.className = 'callout' + (cam.status === 'live' ? ' ok' : cam.status === 'error' ? ' warn' : '');
+  const fb = cam.fallbackActive ? ' (auto-fallback stream2)' : '';
+  cbox.textContent = cam.status === 'live'
+    ? ('Live: ' + cam.host + ' (' + cam.stream + ')' + fb)
+    : (cam.lastError || ('Status: ' + cam.status));
+  if (cam.host && !$('camHost').value) $('camHost').value = cam.host;
+  if (cam.username && !$('camUser').value) $('camUser').value = cam.username;
 }
 
 function sendPatch(patch, immediate = false) {
@@ -294,16 +329,40 @@ function refreshSnapshot() {
   $('dlSnapBtn').href = url;
 }
 
+function connectEvents() {
+  if (sse) { sse.close(); sse = null; }
+  if (!pin || typeof EventSource === 'undefined') return;
+  sse = new EventSource('/api/events?pin=' + encodeURIComponent(pin));
+  sse.addEventListener('state', (e) => {
+    try { state = JSON.parse(e.data); renderState(); } catch {}
+  });
+  sse.addEventListener('camera', (e) => {
+    try { renderCam(JSON.parse(e.data)); } catch {}
+  });
+  sse.addEventListener('alignment', (e) => {
+    try {
+      const a = JSON.parse(e.data);
+      const box = $('alignStatus');
+      box.classList.remove('hidden', 'ok', 'warn');
+      if (a.status === 'nudged') {
+        box.classList.add('warn');
+        box.textContent = 'Camera moved (match ' + Math.round(a.score * 100) + '%) — regenerate Snow Twin when ready.';
+      } else if (a.status === 'shifted') {
+        box.classList.add('ok');
+        box.textContent = 'Auto-aligned micro-shift (' + a.dxPx.toFixed(1) + ', ' + a.dyPx.toFixed(1) + ' px).';
+      } else {
+        box.classList.add('ok');
+        box.textContent = 'Camera locked & aligned (' + Math.round(a.score * 100) + '%).';
+      }
+    } catch {}
+  });
+}
+
 async function refreshAll() {
   try {
     state = await api('/api/state');
     renderState();
-    const cam = await api('/api/camera/status');
-    const cbox = $('camStatus');
-    cbox.className = 'callout' + (cam.status === 'live' ? ' ok' : cam.status === 'error' ? ' warn' : '');
-    cbox.textContent = cam.status === 'live' ? ('Live: ' + cam.host + ' (' + cam.stream + ')') : (cam.lastError || ('Status: ' + cam.status));
-    if (cam.host && !$('camHost').value) $('camHost').value = cam.host;
-    if (cam.username && !$('camUser').value) $('camUser').value = cam.username;
+    renderCam(await api('/api/camera/status'));
     secretInfo = await api('/api/secrets');
     if (secretInfo.anyConfigured) {
       const p = secretInfo.defaultProvider;
@@ -317,9 +376,8 @@ async function refreshAll() {
       $('keyEntryWrap').classList.remove('hidden');
       $('forgetKeyBtn').classList.add('hidden');
     }
-  } catch (e) {
-    // PIN card already shown if 403
-  }
+    connectEvents();
+  } catch {}
 }
 
 document.querySelectorAll('.tab').forEach((t) => {
@@ -346,6 +404,9 @@ $('gustBtn').onclick = () => api('/api/gust', { method: 'POST', headers: headers
     sendPatch(patch);
   };
 });
+document.querySelectorAll('[data-night]').forEach((b) => {
+  b.onclick = () => sendPatch({ nightMode: b.dataset.night }, true);
+});
 $('buildupBtn').onclick = () => sendPatch({ autoBuildup: !state.autoBuildup, preset: !state.autoBuildup ? 'buildup' : 'custom' }, true);
 $('splitBtn').onclick = () => sendPatch({ splitCompare: !state.splitCompare }, true);
 $('audioBtn').onclick = () => sendPatch({ audioEnabled: !state.audioEnabled }, true);
@@ -357,9 +418,15 @@ $('camConnectBtn').onclick = async () => {
   try {
     const res = await api('/api/camera/connect', {
       method: 'POST', headers: headers(),
-      body: JSON.stringify({ host: $('camHost').value.trim(), username: $('camUser').value.trim(), password: $('camPass').value, stream: $('camStream').value })
+      body: JSON.stringify({
+        host: $('camHost').value.trim(),
+        username: $('camUser').value.trim(),
+        password: $('camPass').value,
+        stream: $('camStream').value,
+        autoFallbackSubstream: $('camFallback').checked,
+      }),
     });
-    box.className = 'callout ok'; box.textContent = 'Connecting to ' + res.host + ' (' + res.stream + ')…';
+    renderCam(res);
   } catch (e) { box.className = 'callout warn'; box.textContent = e.message; }
 };
 $('camDisconnectBtn').onclick = () => api('/api/camera/disconnect', { method: 'POST', headers: headers(), body: '{}' }).then(refreshAll).catch(() => {});
@@ -367,42 +434,42 @@ $('camDisconnectBtn').onclick = () => api('/api/camera/disconnect', { method: 'P
 $('retakeBtn').onclick = refreshSnapshot;
 $('genTwinBtn').onclick = async () => {
   const msg = $('twinMsg'); const btn = $('genTwinBtn');
-  btn.disabled = true; msg.className = 'callout'; msg.textContent = 'Generating your single snow twin (~15s)…';
+  const slot = $('slotSel').value;
+  btn.disabled = true; msg.className = 'callout'; msg.textContent = 'Generating ' + slot + ' snow twin (~15s)…';
   try {
     const saveKey = document.querySelector('input[name="saveMode"]:checked')?.value === 'vault';
     const key = $('apiKeyInput').value.trim();
     const res = await api('/api/twin/generate', {
       method: 'POST', headers: headers(),
-      body: JSON.stringify({ intensity: $('depthSel').value, apiKey: key || undefined, saveKey })
+      body: JSON.stringify({ slot, intensity: $('depthSel').value, apiKey: key || undefined, saveKey }),
     });
     $('apiKeyInput').value = '';
     msg.className = 'callout ok';
-    msg.textContent = res.savedToVault ? 'Snow Twin live on TV! Key saved encrypted.' : 'Snow Twin live on TV! Key discarded from memory.';
+    msg.textContent = (slot === 'night' ? 'Night' : 'Day') + ' Snow Twin live on TV! ' + (res.savedToVault ? 'Key saved encrypted.' : 'Key discarded.');
     refreshAll();
   } catch (e) {
     msg.className = 'callout warn'; msg.textContent = e.message;
   } finally { btn.disabled = false; }
 };
 $('forgetKeyBtn').onclick = () => api('/api/secrets', { method: 'DELETE', headers: headers() }).then(refreshAll).catch(() => {});
-$('resetTwinBtn').onclick = () => api('/api/twin', { method: 'DELETE', headers: headers() }).then(() => { $('twinMsg').className = 'callout ok'; $('twinMsg').textContent = 'Reverted to demo twin.'; }).catch(() => {});
+$('resetTwinBtn').onclick = () => api('/api/twin?slot=all', { method: 'DELETE', headers: headers() }).then(() => { $('twinMsg').className = 'callout ok'; $('twinMsg').textContent = 'Reverted to demo Day & Night twins.'; }).catch(() => {});
 $('copyPromptBtn').onclick = () => navigator.clipboard.writeText(PROMPT).then(() => alert('Prompt copied!')).catch(() => prompt('Copy this prompt:', PROMPT));
 $('uploadInput').onchange = async (e) => {
   const file = e.target.files?.[0]; if (!file) return;
-  const msg = $('twinMsg'); msg.className = 'callout'; msg.textContent = 'Uploading snowy twin to TV…';
+  const slot = $('slotSel').value;
+  const msg = $('twinMsg'); msg.className = 'callout'; msg.textContent = 'Uploading ' + slot + ' snowy twin to TV…';
   const reader = new FileReader();
   reader.onload = async () => {
     try {
-      await api('/api/twin/upload', { method: 'POST', headers: headers(), body: JSON.stringify({ snowDataUrl: reader.result }) });
-      msg.className = 'callout ok'; msg.textContent = 'Custom Snow Twin live on TV!';
+      await api('/api/twin/upload', { method: 'POST', headers: headers(), body: JSON.stringify({ slot, snowDataUrl: reader.result }) });
+      msg.className = 'callout ok'; msg.textContent = (slot === 'night' ? 'Night' : 'Day') + ' Snow Twin live on TV!';
     } catch (err) { msg.className = 'callout warn'; msg.textContent = err.message; }
   };
   reader.readAsDataURL(file);
 };
 
 buildPresets();
-refreshAll();
-if (!pin) $('pinCard').classList.remove('hidden');
-setInterval(() => { if (!document.hidden && pin) refreshAll(); }, 6000);
+if (pin) refreshAll(); else $('pinCard').classList.remove('hidden');
 </script>
 </body>
 </html>

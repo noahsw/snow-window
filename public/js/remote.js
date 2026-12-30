@@ -9,6 +9,7 @@ let pendingPatch = {};
 let state = {
   preset: 'cozy',
   engineMode: 'twin',
+  nightMode: 'auto',
   groundSnow: 0.78,
   snowfall: 0.62,
   wind: 0.32,
@@ -95,6 +96,11 @@ function render() {
   const isTwin = state.engineMode === 'twin';
   $('rEngineBtn').classList.toggle('is-active', isTwin);
   $('rEngineBtn').textContent = isTwin ? 'AI Snow Twin' : 'Shader Mode';
+
+  const nm = state.nightMode || 'auto';
+  document.querySelectorAll('[data-rnight]').forEach((b) => {
+    b.classList.toggle('is-active', b.dataset.rnight === nm);
+  });
 }
 
 function connectWs() {
@@ -166,6 +172,11 @@ function wire() {
   });
   $('rEngineBtn').addEventListener('click', () => {
     sendPatch({ engineMode: state.engineMode === 'twin' ? 'shader' : 'twin' }, { immediate: true });
+  });
+  document.querySelectorAll('[data-rnight]').forEach((b) => {
+    b.addEventListener('click', () => {
+      sendPatch({ nightMode: b.dataset.rnight }, { immediate: true });
+    });
   });
 }
 

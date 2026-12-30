@@ -111,6 +111,19 @@
           <p class="helper-text" id="engineHint">
             Blends a camera-locked winter twin of your yard with live lighting tracking and real-time motion pass-through.
           </p>
+          <div class="section-label" style="margin-top:4px;">Lighting / Day–Night Twin</div>
+          <div class="segmented cols-3" id="nightModeSeg">
+            <button class="seg-btn is-active" data-night="auto" type="button">Auto</button>
+            <button class="seg-btn" data-night="day" type="button">Day</button>
+            <button class="seg-btn" data-night="night" type="button">Night</button>
+          </div>
+          <div class="switch-row" style="margin-top:2px;">
+            <span class="helper-text" style="color:var(--ink);">Auto-fallback to Shader if camera is bumped</span>
+            <label class="switch">
+              <input id="swNudgeFallback" type="checkbox" checked />
+              <span class="switch-track"></span>
+            </label>
+          </div>
         </div>
 
         <div class="section">
@@ -246,9 +259,24 @@
               <input class="text-input" id="tapoPort" type="number" value="554" />
             </div>
             <div class="field">
-              <label for="tapoFps">Frame Rate</label>
+              <label for="tapoFps">Frame Rate (MJPEG)</label>
               <input class="text-input" id="tapoFps" type="number" min="5" max="30" value="24" />
             </div>
+          </div>
+
+          <div class="field">
+            <label for="tapoTransport">Stream Mode</label>
+            <select class="select-input" id="tapoTransport">
+              <option value="fmp4">H.264 Zero-CPU Passthrough (MSE)</option>
+              <option value="mjpeg">MJPEG Compatibility</option>
+            </select>
+          </div>
+          <div class="switch-row">
+            <span class="helper-text" style="color:var(--ink);">Auto-fallback to stream2 if dual TVs compete</span>
+            <label class="switch">
+              <input id="tapoAutoFallback" type="checkbox" checked />
+              <span class="switch-track"></span>
+            </label>
           </div>
 
           <div class="btn-row">
@@ -369,14 +397,20 @@
 
         <!-- Right column: 1-Click Generator or Free Manual -->
         <div class="wizard-col">
-          <div class="section-label">2. Snow Depth</div>
+          <div class="section-label">2. Twin Slot</div>
+          <div class="segmented" id="wizardSlotSeg">
+            <button class="seg-btn is-active" data-slot="day" type="button">Day Twin</button>
+            <button class="seg-btn" data-slot="night" type="button">Night Twin (OLED)</button>
+          </div>
+
+          <div class="section-label" style="margin-top:2px;">3. Snow Depth</div>
           <div class="segmented cols-3" id="wizardDepthSeg">
             <button class="seg-btn" data-depth="light" type="button">Light Dusting</button>
             <button class="seg-btn is-active" data-depth="cozy" type="button">Cozy Blanket</button>
             <button class="seg-btn" data-depth="deep" type="button">Deep Blizzard</button>
           </div>
 
-          <div class="section-label" style="margin-top:4px;">3. Method</div>
+          <div class="section-label" style="margin-top:2px;">4. Method</div>
           <div class="segmented" id="wizardMethodSeg">
             <button class="seg-btn is-active" data-method="ai" type="button">Instant AI (1 Click)</button>
             <button class="seg-btn" data-method="manual" type="button">Free Manual (No Key)</button>

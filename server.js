@@ -60,11 +60,14 @@ const DEFAULT_STATE = {
   windVolume: 0.55,
   fireplaceVolume: 0.35,
   stealthTv: true,
+  nightMode: 'auto',         // 'auto' | 'day' | 'night'
+  autoNudgeFallback: true,
 };
 
 const VALID_SOURCES = new Set(['demo', 'tapo', 'webcam', 'upload']);
 const VALID_ENGINES = new Set(['twin', 'shader']);
 const VALID_PRESETS = new Set(['flurries', 'cozy', 'storm', 'buildup', 'morning', 'custom']);
+const VALID_NIGHT_MODES = new Set(['auto', 'day', 'night']);
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -94,6 +97,7 @@ function sanitizeStateUpdate(current, patch) {
   if (typeof patch.source === 'string' && VALID_SOURCES.has(patch.source)) next.source = patch.source;
   if (typeof patch.engineMode === 'string' && VALID_ENGINES.has(patch.engineMode)) next.engineMode = patch.engineMode;
   if (typeof patch.preset === 'string' && VALID_PRESETS.has(patch.preset)) next.preset = patch.preset;
+  if (typeof patch.nightMode === 'string' && VALID_NIGHT_MODES.has(patch.nightMode)) next.nightMode = patch.nightMode;
 
   const unitFields = [
     'groundSnow',
@@ -116,7 +120,7 @@ function sanitizeStateUpdate(current, patch) {
     next.autoBuildupMinutes = clamp(patch.autoBuildupMinutes, 0.5, 120, current.autoBuildupMinutes);
   }
 
-  const boolFields = ['splitCompare', 'autoBuildup', 'audioEnabled', 'stealthTv'];
+  const boolFields = ['splitCompare', 'autoBuildup', 'audioEnabled', 'stealthTv', 'autoNudgeFallback'];
   for (const field of boolFields) {
     if (field in patch) next[field] = Boolean(patch[field]);
   }
@@ -221,6 +225,7 @@ function createApp(options = {}) {
   const twinMetaFile = path.join(dataDir, 'twin-meta.json');
   const demoClearFile = path.join(PUBLIC_DIR, 'assets', 'demo-clear.jpg');
   const demoSnowFile = path.join(PUBLIC_DIR, 'assets', 'demo-snow.jpg');
+  const demoSnowNightFile = path.join(PUBLIC_DIR, 'assets', 'demo-snow-night.jpg');
 
   function loadState() {
     try {
@@ -242,22 +247,40 @@ function createApp(options = {}) {
     }
   }
 
-  function loadTwinMeta() {
-    try {
-      if (fs.existsSync(twinMetaFile)) {
-        const meta = JSON.parse(fs.readFileSync(twinMetaFile, 'utf8'));
-        const snowPath = meta.snowFile ? path.join(dataDir, meta.snowFile) : null;
-        if (snowPath && fs.existsSync(snowPath)) return meta;
-      }
-    } catch {
-      // Ignore
-    }
-    return null;
+  function normalizeSlot(slot) {
+    return slot === 'night' ? 'night' : 'day';
   }
 
-  function saveTwinFiles({ snowBuffer, snowMime, baseBuffer, baseMime, intensity = 'cozy', source = 'upload' }) {
-    // Clean up prior custom twin files
-    const prev = loadTwinMeta();
+  function loadTwinMetaAll() {
+    const out = { day: null, night: null };
+    try {
+      if (!fs.existsSync(twinMetaFile)) return out;
+      const raw = JSON.parse(fs.readFileSync(twinMetaFile, 'utf8'));
+      // Backward compatibility with legacy single-slot twin-meta.json
+      if (raw && raw.snowFile && !raw.day && !raw.night) {
+        if (fs.existsSync(path.join(dataDir, raw.snowFile))) out.day = raw;
+        return out;
+      }
+      for (const s of ['day', 'night']) {
+        const entry = raw && raw[s];
+        if (entry && entry.snowFile && fs.existsSync(path.join(dataDir, entry.snowFile))) {
+          out[s] = entry;
+        }
+      }
+    } catch {
+      // Ignore corrupted meta
+    }
+    return out;
+  }
+
+  function loadTwinMeta(slot = 'day') {
+    return loadTwinMetaAll()[normalizeSlot(slot)];
+  }
+
+  function saveTwinFiles({ slot = 'day', snowBuffer, snowMime, baseBuffer, baseMime, intensity = 'cozy', source = 'upload' }) {
+    const normSlot = normalizeSlot(slot);
+    const all = loadTwinMetaAll();
+    const prev = all[normSlot];
     if (prev) {
       for (const f of [prev.snowFile, prev.baseFile]) {
         if (f) {
@@ -265,16 +288,19 @@ function createApp(options = {}) {
         }
       }
     }
-    const snowFile = `snow-twin.${extForMime(snowMime)}`;
+
+    const prefix = normSlot === 'night' ? 'night-' : '';
+    const snowFile = `${prefix}snow-twin.${extForMime(snowMime)}`;
     fs.writeFileSync(path.join(dataDir, snowFile), snowBuffer);
 
     let baseFile = null;
     if (baseBuffer) {
-      baseFile = `base-snapshot.${extForMime(baseMime || 'image/jpeg')}`;
+      baseFile = `${prefix}base-snapshot.${extForMime(baseMime || 'image/jpeg')}`;
       fs.writeFileSync(path.join(dataDir, baseFile), baseBuffer);
     }
 
     const meta = {
+      slot: normSlot,
       snowFile,
       snowMime,
       baseFile,
@@ -283,26 +309,37 @@ function createApp(options = {}) {
       source,
       updatedAt: Date.now(),
     };
-    fs.writeFileSync(twinMetaFile, JSON.stringify(meta, null, 2), 'utf8');
+    all[normSlot] = meta;
+    fs.writeFileSync(twinMetaFile, JSON.stringify(all, null, 2), 'utf8');
     return meta;
   }
 
-  function clearTwinFiles() {
-    const prev = loadTwinMeta();
-    if (prev) {
-      for (const f of [prev.snowFile, prev.baseFile]) {
-        if (f) {
-          try { fs.unlinkSync(path.join(dataDir, f)); } catch {}
+  function clearTwinFiles(slot = 'all') {
+    const all = loadTwinMetaAll();
+    const targets = slot === 'day' || slot === 'night' ? [slot] : ['day', 'night'];
+    for (const s of targets) {
+      const prev = all[s];
+      if (prev) {
+        for (const f of [prev.snowFile, prev.baseFile]) {
+          if (f) {
+            try { fs.unlinkSync(path.join(dataDir, f)); } catch {}
+          }
         }
       }
+      all[s] = null;
     }
-    try { fs.unlinkSync(twinMetaFile); } catch {}
+    if (!all.day && !all.night) {
+      try { fs.unlinkSync(twinMetaFile); } catch {}
+    } else {
+      fs.writeFileSync(twinMetaFile, JSON.stringify(all, null, 2), 'utf8');
+    }
   }
 
   let state = loadState();
   const vault = new SecretVault(dataDir);
   const tapo = new TapoStreamManager();
   const mjpegClients = new Set();
+  const fmp4HttpClients = new Set();
 
   const server = http.createServer(async (req, res) => {
     const reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
@@ -389,7 +426,7 @@ function createApp(options = {}) {
         const tvUrl = `${baseUrl}/tv`;
         const remoteUrl = `${baseUrl}/remote`;
         const studioUrl = `${baseUrl}/`;
-        const twinMeta = loadTwinMeta();
+        const allTwins = loadTwinMetaAll();
         const aiSecrets = vault.getPublicSummary();
 
         return sendJson(res, 200, {
@@ -407,8 +444,13 @@ function createApp(options = {}) {
           aiSecrets,
           geminiConfigured: aiSecrets.gemini.configured,
           openaiConfigured: aiSecrets.openai.configured,
-          hasCustomTwin: Boolean(twinMeta),
-          twinMeta: twinMeta ? { updatedAt: twinMeta.updatedAt, intensity: twinMeta.intensity, source: twinMeta.source, hasBase: Boolean(twinMeta.baseFile) } : null,
+          hasCustomTwin: Boolean(allTwins.day),
+          hasCustomDayTwin: Boolean(allTwins.day),
+          hasCustomNightTwin: Boolean(allTwins.night),
+          twinMeta: {
+            day: allTwins.day ? { updatedAt: allTwins.day.updatedAt, intensity: allTwins.day.intensity, source: allTwins.day.source, hasBase: Boolean(allTwins.day.baseFile) } : null,
+            night: allTwins.night ? { updatedAt: allTwins.night.updatedAt, intensity: allTwins.night.intensity, source: allTwins.night.source, hasBase: Boolean(allTwins.night.baseFile) } : null,
+          },
           hasCustomMask: fs.existsSync(maskFile),
         });
       }
@@ -471,16 +513,36 @@ function createApp(options = {}) {
         return;
       }
 
+      if (pathname === '/api/stream.mp4' && method === 'GET') {
+        res.writeHead(200, {
+          'Content-Type': 'video/mp4',
+          'Cache-Control': 'no-store',
+          Connection: 'keep-alive',
+          Pragma: 'no-cache',
+        });
+        const client = { res };
+        fmp4HttpClients.add(client);
+        if (tapo.latestFmp4Init) {
+          try { res.write(tapo.latestFmp4Init); } catch {}
+        }
+        req.on('close', () => {
+          fmp4HttpClients.delete(client);
+        });
+        return;
+      }
+
       if (pathname === '/api/twin/snow' && method === 'GET') {
-        const meta = loadTwinMeta();
+        const slot = normalizeSlot(reqUrl.searchParams.get('slot'));
+        const meta = loadTwinMeta(slot);
         if (reqUrl.searchParams.get('demo') === '1' || !meta) {
-          return sendFile(res, demoSnowFile, 'no-cache');
+          return sendFile(res, slot === 'night' ? demoSnowNightFile : demoSnowFile, 'no-cache');
         }
         return sendFile(res, path.join(dataDir, meta.snowFile), 'no-store');
       }
 
       if (pathname === '/api/twin/base' && method === 'GET') {
-        const meta = loadTwinMeta();
+        const slot = normalizeSlot(reqUrl.searchParams.get('slot'));
+        const meta = loadTwinMeta(slot) || loadTwinMeta('day');
         if (reqUrl.searchParams.get('demo') === '1' || !meta || !meta.baseFile) {
           return sendFile(res, demoClearFile, 'no-cache');
         }
@@ -489,12 +551,14 @@ function createApp(options = {}) {
 
       if (pathname === '/api/twin/upload' && method === 'POST') {
         const body = await readJsonBody(req);
+        const slot = normalizeSlot(body.slot);
         const snow = parseDataUrl(body.snowDataUrl);
         if (!snow) {
           return sendJson(res, 400, { error: 'Provide a valid base64 image data URL (PNG, JPEG, or WebP) as snowDataUrl.' });
         }
         const base = body.baseDataUrl ? parseDataUrl(body.baseDataUrl) : null;
         const meta = saveTwinFiles({
+          slot,
           snowBuffer: snow.buffer,
           snowMime: snow.mimeType,
           baseBuffer: base ? base.buffer : tapo.latestFrame,
@@ -502,12 +566,13 @@ function createApp(options = {}) {
           intensity: body.intensity || 'custom',
           source: 'upload',
         });
-        wss.broadcastJson({ type: 'twinUpdated', ts: meta.updatedAt, source: 'upload' });
-        return sendJson(res, 200, { ok: true, hasCustomTwin: true, updatedAt: meta.updatedAt });
+        wss.broadcastJson({ type: 'twinUpdated', slot, ts: meta.updatedAt, source: 'upload' });
+        return sendJson(res, 200, { ok: true, slot, hasCustomTwin: true, updatedAt: meta.updatedAt });
       }
 
       if (pathname === '/api/twin/generate' && method === 'POST') {
         const body = await readJsonBody(req);
+        const slot = normalizeSlot(body.slot);
         const snap = body.snapshotDataUrl ? parseDataUrl(body.snapshotDataUrl) : null;
         let imageBuffer = snap ? snap.buffer : tapo.latestFrame;
         let mimeType = snap ? snap.mimeType : 'image/jpeg';
@@ -529,7 +594,6 @@ function createApp(options = {}) {
           const detected = detectProvider(rawKey);
           provider = provider !== 'auto' ? provider : detected || 'gemini';
           apiKey = rawKey;
-          // Persist ONLY when explicitly opted-in from a direct localhost request
           if (body.saveKey === true && isLoopbackRequest(req) && VALID_PROVIDERS.has(provider)) {
             vault.setKey(provider, rawKey);
             savedToVault = true;
@@ -549,12 +613,14 @@ function createApp(options = {}) {
           imageBuffer,
           mimeType,
           intensity: body.intensity || 'cozy',
+          timeOfDay: slot,
           apiKey,
           provider,
           model: body.model,
         });
 
         const meta = saveTwinFiles({
+          slot,
           snowBuffer: result.buffer,
           snowMime: result.mimeType,
           baseBuffer: imageBuffer,
@@ -562,9 +628,10 @@ function createApp(options = {}) {
           intensity: body.intensity || 'cozy',
           source: result.provider || provider,
         });
-        wss.broadcastJson({ type: 'twinUpdated', ts: meta.updatedAt, source: meta.source });
+        wss.broadcastJson({ type: 'twinUpdated', slot, ts: meta.updatedAt, source: meta.source });
         return sendJson(res, 200, {
           ok: true,
+          slot,
           hasCustomTwin: true,
           provider: meta.source,
           savedToVault,
@@ -574,9 +641,23 @@ function createApp(options = {}) {
       }
 
       if (pathname === '/api/twin' && method === 'DELETE') {
-        clearTwinFiles();
-        wss.broadcastJson({ type: 'twinUpdated', ts: Date.now(), source: 'demo' });
-        return sendJson(res, 200, { ok: true, hasCustomTwin: false });
+        const slotParam = reqUrl.searchParams.get('slot') || 'all';
+        clearTwinFiles(slotParam);
+        const allTwins = loadTwinMetaAll();
+        wss.broadcastJson({
+          type: 'twinUpdated',
+          slot: slotParam,
+          ts: Date.now(),
+          source: 'demo',
+          hasCustomDayTwin: Boolean(allTwins.day),
+          hasCustomNightTwin: Boolean(allTwins.night),
+        });
+        return sendJson(res, 200, {
+          ok: true,
+          hasCustomTwin: Boolean(allTwins.day),
+          hasCustomDayTwin: Boolean(allTwins.day),
+          hasCustomNightTwin: Boolean(allTwins.night),
+        });
       }
 
       if (pathname === '/api/mask' && method === 'GET') {
@@ -638,15 +719,18 @@ function createApp(options = {}) {
   });
 
   const wss = new WebSocketServer({ server, path: '/ws' });
+  const fmp4Wss = new WebSocketServer({ server, path: '/ws/fmp4' });
 
   wss.on('connection', (client) => {
-    const twinMeta = loadTwinMeta();
+    const allTwins = loadTwinMetaAll();
     client.sendJson({
       type: 'init',
       state,
       cameraStatus: tapo.getStatus(),
-      hasCustomTwin: Boolean(twinMeta),
-      twinUpdatedAt: twinMeta ? twinMeta.updatedAt : 0,
+      hasCustomTwin: Boolean(allTwins.day),
+      hasCustomDayTwin: Boolean(allTwins.day),
+      hasCustomNightTwin: Boolean(allTwins.night),
+      twinUpdatedAt: allTwins.day ? allTwins.day.updatedAt : 0,
       hasCustomMask: fs.existsSync(maskFile),
       serverTime: Date.now(),
     });
@@ -671,6 +755,13 @@ function createApp(options = {}) {
     });
   });
 
+  fmp4Wss.on('connection', (client) => {
+    if (tapo.latestFmp4Init) {
+      client.sendJson({ type: 'init', codec: tapo.fmp4Codec });
+      client.sendBinary(tapo.latestFmp4Init);
+    }
+  });
+
   tapo.on('status', (status) => {
     wss.broadcastJson({ type: 'cameraStatus', status });
   });
@@ -679,6 +770,25 @@ function createApp(options = {}) {
     wss.broadcastBinary(frame);
     for (const client of mjpegClients) {
       writeMjpegFrame(client.res, frame);
+    }
+  });
+
+  tapo.on('fmp4Init', ({ data, codec }) => {
+    fmp4Wss.broadcastJson({ type: 'init', codec });
+    fmp4Wss.broadcastBinary(data);
+    for (const client of fmp4HttpClients) {
+      try {
+        if (!client.res.writableEnded && !client.res.destroyed) client.res.write(data);
+      } catch {}
+    }
+  });
+
+  tapo.on('fmp4Fragment', (frag) => {
+    fmp4Wss.broadcastBinary(frag);
+    for (const client of fmp4HttpClients) {
+      try {
+        if (!client.res.writableEnded && !client.res.destroyed) client.res.write(frag);
+      } catch {}
     }
   });
 
@@ -699,11 +809,16 @@ function createApp(options = {}) {
       try { c.res.end(); } catch {}
     }
     mjpegClients.clear();
+    for (const c of fmp4HttpClients) {
+      try { c.res.end(); } catch {}
+    }
+    fmp4HttpClients.clear();
     wss.close();
+    fmp4Wss.close();
     return new Promise((resolve) => server.close(() => resolve()));
   }
 
-  return { server, wss, tapo, close, getState: () => state };
+  return { server, wss, fmp4Wss, tapo, close, getState: () => state };
 }
 
 if (require.main === module) {

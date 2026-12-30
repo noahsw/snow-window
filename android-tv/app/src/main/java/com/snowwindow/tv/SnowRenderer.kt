@@ -28,46 +28,52 @@ import kotlin.math.sin
 
 /**
  * Locked-60fps OpenGL ES 3.0 renderer optimized for Sony Bravia Android TV GPUs (1080p surface -> X1/XR 4K upscale).
- * Supports both AI Snow Twin mode and Real-Time GPU Snow Shader mode plus 1,400 instanced volumetric snow particles.
+ * v1.1: Day + Night Snow Twins, OLED scene-lit instanced snowflakes, aspect-ratio cover UV scaling,
+ *       9-tap jitter-free motion cutout, multi-scale Shader mode, and Sobel NCC alignment/nudge detection.
  */
 class SnowRenderer(
     private val context: Context,
     private val onSurfaceReady: (Surface) -> Unit,
     private val onAmbientUpdate: ((Float, Float) -> Unit)? = null,
+    private val onAlignmentChange: ((AlignmentTracker.Result, Int) -> Unit)? = null,
+    private val onVideoSizeRef: TapoRtspPlayer? = null,
 ) : GLSurfaceView.Renderer {
 
-    private val snowTwinFile get() = File(context.filesDir, "snow-twin.img")
+    private val snowTwinDayFile get() = File(context.filesDir, "snow-twin.img")
+    private val snowTwinNightFile get() = File(context.filesDir, "snow-twin-night.img")
     private val baseSnapFile get() = File(context.filesDir, "base-snapshot.img")
 
     @Volatile private var state = SnowState()
     @Volatile private var gustTarget = 0f
     @Volatile private var gustVelocity = 0f
-    @Volatile private var reloadTwinPending = AtomicBoolean(false)
-    @Volatile private var bgNeedsReset = AtomicBoolean(true)
+    private val reloadTwinPending = AtomicBoolean(false)
+    private val bgNeedsReset = AtomicBoolean(true)
 
-    // Snapshot capture handshake
     private val snapshotLatchRef = AtomicReference<CountDownLatch?>(null)
     private val snapshotBytesRef = AtomicReference<ByteArray?>(null)
 
     private var surfaceWidth = 1920
     private var surfaceHeight = 1080
-
     private val srcW = 1280
     private val srcH = 720
     private val bgW = 640
     private val bgH = 360
+    private val alignW = 64
+    private val alignH = 36
     private val particleCount = 1400
 
     private var vao = 0
     private var src2dProg = 0
     private var srcOesProg = 0
     private var bgProg = 0
+    private var blitProg = 0
     private var compProg = 0
     private var partProg = 0
 
     private var demoClearTex = 0
     private var baseSnapTex = 0
     private var snowTwinTex = 0
+    private var snowTwinNightTex = 0
     private var oesTex = 0
     private var surfaceTexture: SurfaceTexture? = null
     private var oesSurface: Surface? = null
@@ -79,18 +85,40 @@ class SnowRenderer(
     private val bgTex = IntArray(2)
     private val bgFbo = IntArray(2)
     private var bgIdx = 0
+    private var alignTex = 0
+    private var alignFbo = 0
+    private val alignBuf = ByteBuffer.allocateDirect(alignW * alignH * 4).order(ByteOrder.nativeOrder())
+    private val alignBytes = ByteArray(alignW * alignH * 4)
+
     private var hasTwin = false
+    private var hasNightTwin = false
+    private var baseEdges: FloatArray? = null
+    private var twinOffX = 0f
+    private var twinOffY = 0f
+    private var targetOffX = 0f
+    private var targetOffY = 0f
+    private var lastAlignNs = 0L
+    private var consecutiveNudged = 0
 
     private var startNs = System.nanoTime()
     private var lastNs = System.nanoTime()
     private var fallOffset = 0f
     private var windOffset = 0f
     private var smoothGround = 0.78f
+    private var ambientEstimate = 0.68f
+    private var smoothNightBlend = 0f
 
     fun updateState(newState: SnowState) {
         val srcChanged = newState.source != state.source
         state = newState
-        if (srcChanged) bgNeedsReset.set(true)
+        if (srcChanged) {
+            bgNeedsReset.set(true)
+            targetOffX = 0f
+            targetOffY = 0f
+            twinOffX = 0f
+            twinOffY = 0f
+            consecutiveNudged = 0
+        }
     }
 
     fun triggerGust(strength: Float = 0.95f, direction: Float = 1f) {
@@ -121,6 +149,7 @@ class SnowRenderer(
         src2dProg = createProgram(FULLSCREEN_VERT, SRC_2D_FRAG)
         srcOesProg = createProgram(FULLSCREEN_VERT, SRC_OES_FRAG)
         bgProg = createProgram(FULLSCREEN_VERT, BG_FRAG)
+        blitProg = createProgram(FULLSCREEN_VERT, BLIT_FRAG)
         compProg = createProgram(FULLSCREEN_VERT, COMP_FRAG)
         partProg = createProgram(PARTICLE_VERT, PARTICLE_FRAG)
 
@@ -130,15 +159,17 @@ class SnowRenderer(
             bgTex[i] = createRgbaTex(bgW, bgH)
             bgFbo[i] = createFbo(bgTex[i])
         }
+        alignTex = createRgbaTex(alignW, alignH)
+        alignFbo = createFbo(alignTex)
 
         demoClearTex = createRgbaTex(1, 1)
         baseSnapTex = createRgbaTex(1, 1)
         snowTwinTex = createRgbaTex(1, 1)
+        snowTwinNightTex = createRgbaTex(1, 1)
 
         loadAssetTexture(demoClearTex, "demo-clear.jpg")
         loadTwinOrDemoTextures()
 
-        // External OES SurfaceTexture for zero-copy Tapo C120 hardware decode
         val oesArr = IntArray(1)
         GLES30.glGenTextures(1, oesArr, 0)
         oesTex = oesArr[0]
@@ -158,6 +189,7 @@ class SnowRenderer(
 
         startNs = System.nanoTime()
         lastNs = startNs
+        lastAlignNs = startNs
         smoothGround = state.effectiveGroundSnow()
         bgNeedsReset.set(true)
     }
@@ -165,6 +197,20 @@ class SnowRenderer(
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
         surfaceWidth = width.coerceAtLeast(1)
         surfaceHeight = height.coerceAtLeast(1)
+    }
+
+    private fun computeCoverUv(mediaW: Float, mediaH: Float): FloatArray {
+        val viewAspect = surfaceWidth.toFloat() / surfaceHeight.coerceAtLeast(1).toFloat()
+        val mediaAspect = mediaW / mediaH.coerceAtLeast(1f)
+        var sx = 1f; var sy = 1f; var ox = 0f; var oy = 0f
+        if (viewAspect > mediaAspect) {
+            sy = mediaAspect / viewAspect
+            oy = (1f - sy) * 0.5f
+        } else {
+            sx = viewAspect / mediaAspect
+            ox = (1f - sx) * 0.5f
+        }
+        return floatArrayOf(sx, sy, ox, oy)
     }
 
     override fun onDrawFrame(gl: GL10?) {
@@ -197,7 +243,7 @@ class SnowRenderer(
 
         GLES30.glBindVertexArray(vao)
 
-        // Pass 1: Normalize current video source (Tapo OES or Demo 2D) into sourceFbo (bottom-left UV = 0,0)
+        // Pass 1: Normalize current video source into sourceFbo (bottom-left UV = 0,0)
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, sourceFbo)
         GLES30.glViewport(0, 0, srcW, srcH)
         GLES30.glDisable(GLES30.GL_BLEND)
@@ -217,7 +263,6 @@ class SnowRenderer(
             GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
         }
 
-        // Optional Snapshot Readback for AI Snow Twin Wizard
         val latch = snapshotLatchRef.getAndSet(null)
         if (latch != null) {
             snapshotBytesRef.set(readSourceFboAsJpeg())
@@ -229,32 +274,56 @@ class SnowRenderer(
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, bgFbo[nextBg])
         GLES30.glViewport(0, 0, bgW, bgH)
         GLES30.glUseProgram(bgProg)
-        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bgTex[bgIdx])
-        GLES30.glUniform1i(GLES30.glGetUniformLocation(bgProg, "u_prevBg"), 0)
-        GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, sourceTex)
-        GLES30.glUniform1i(GLES30.glGetUniformLocation(bgProg, "u_video"), 1)
+        bindTex(0, bgTex[bgIdx], bgProg, "u_prevBg")
+        bindTex(1, sourceTex, bgProg, "u_video")
         val resetNow = bgNeedsReset.getAndSet(false)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(bgProg, "u_alpha"), if (resetNow) 1.0f else 0.015f)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
         bgIdx = nextBg
 
-        // Pass 3: Ground snow composite (Twin or Shader) + haze + frost + split compare
+        // Periodic ambient luminance & Sobel NCC camera alignment check (~every 4 seconds)
+        if (nowNs - lastAlignNs > 4_000_000_000L) {
+            lastAlignNs = nowNs
+            runAmbientAndAlignmentPass(st)
+        }
+
+        val targetNight = when (st.nightMode) {
+            "night" -> 1f
+            "day" -> 0f
+            else -> {
+                val x = ((0.42f - ambientEstimate) / (0.42f - 0.16f)).coerceIn(0f, 1f)
+                x * x * (3f - 2f * x)
+            }
+        }
+        smoothNightBlend += (targetNight - smoothNightBlend) * min(1f, dt * 3.0f)
+        twinOffX += (targetOffX - twinOffX) * min(1f, dt * 2.0f)
+        twinOffY += (targetOffY - twinOffY) * min(1f, dt * 2.0f)
+
+        val mediaW = if (st.source == "tapo") (onVideoSizeRef?.videoWidth ?: 1280).toFloat() else 1344f
+        val mediaH = if (st.source == "tapo") (onVideoSizeRef?.videoHeight ?: 720).toFloat() else 756f
+        val uvMap = computeCoverUv(mediaW, mediaH)
+
+        // Pass 3: Ground snow composite
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
         GLES30.glViewport(0, 0, surfaceWidth, surfaceHeight)
         GLES30.glUseProgram(compProg)
         bindTex(0, sourceTex, compProg, "u_video")
         bindTex(1, bgTex[bgIdx], compProg, "u_bg")
         bindTex(2, snowTwinTex, compProg, "u_snowTwin")
-        bindTex(3, baseSnapTex, compProg, "u_baseSnap")
+        bindTex(3, snowTwinNightTex, compProg, "u_snowTwinNight")
+        bindTex(4, baseSnapTex, compProg, "u_baseSnap")
 
         GLES30.glUniform1i(GLES30.glGetUniformLocation(compProg, "u_engineMode"), if (st.engineMode == "shader") 1 else 0)
         GLES30.glUniform1i(GLES30.glGetUniformLocation(compProg, "u_hasTwin"), if (hasTwin) 1 else 0)
+        GLES30.glUniform1i(GLES30.glGetUniformLocation(compProg, "u_hasNightTwin"), if (hasNightTwin) 1 else 0)
         GLES30.glUniform2f(GLES30.glGetUniformLocation(compProg, "u_resolution"), surfaceWidth.toFloat(), surfaceHeight.toFloat())
+        GLES30.glUniform2f(GLES30.glGetUniformLocation(compProg, "u_uvScale"), uvMap[0], uvMap[1])
+        GLES30.glUniform2f(GLES30.glGetUniformLocation(compProg, "u_uvOffset"), uvMap[2], uvMap[3])
         GLES30.glUniform2f(GLES30.glGetUniformLocation(compProg, "u_texelSize"), 1f / srcW, 1f / srcH)
+        GLES30.glUniform2f(GLES30.glGetUniformLocation(compProg, "u_twinOffset"), twinOffX, twinOffY)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(compProg, "u_time"), t)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(compProg, "u_groundSnow"), smoothGround)
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(compProg, "u_nightBlend"), smoothNightBlend)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(compProg, "u_haze"), st.haze)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(compProg, "u_frost"), st.frost)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(compProg, "u_horizon"), st.horizon)
@@ -264,11 +333,18 @@ class SnowRenderer(
         GLES30.glUniform1f(GLES30.glGetUniformLocation(compProg, "u_splitPos"), st.splitPos)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
 
-        // Pass 4: 1,400 instanced GPU volumetric snowflakes in ONE draw call
+        // Pass 4: 1,400 locally scene-lit instanced snowflakes (single draw call)
         if (st.snowfall > 0.005f) {
             GLES30.glEnable(GLES30.GL_BLEND)
             GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
             GLES30.glUseProgram(partProg)
+            bindTex(0, sourceTex, partProg, "u_video")
+            bindTex(1, snowTwinTex, partProg, "u_snowTwin")
+            bindTex(2, snowTwinNightTex, partProg, "u_snowTwinNight")
+            GLES30.glUniform1i(GLES30.glGetUniformLocation(partProg, "u_hasTwin"), if (hasTwin) 1 else 0)
+            GLES30.glUniform1i(GLES30.glGetUniformLocation(partProg, "u_hasNightTwin"), if (hasNightTwin) 1 else 0)
+            GLES30.glUniform2f(GLES30.glGetUniformLocation(partProg, "u_uvScale"), uvMap[0], uvMap[1])
+            GLES30.glUniform2f(GLES30.glGetUniformLocation(partProg, "u_uvOffset"), uvMap[2], uvMap[3])
             val activeCount = (particleCount * (0.18f + st.snowfall * 0.82f)).toInt().coerceIn(0, particleCount)
             GLES30.glUniform1f(GLES30.glGetUniformLocation(partProg, "u_aspect"), surfaceWidth.toFloat() / surfaceHeight.toFloat())
             GLES30.glUniform1f(GLES30.glGetUniformLocation(partProg, "u_time"), t)
@@ -276,6 +352,7 @@ class SnowRenderer(
             GLES30.glUniform1f(GLES30.glGetUniformLocation(partProg, "u_windOffset"), windOffset)
             GLES30.glUniform1f(GLES30.glGetUniformLocation(partProg, "u_wind"), effWind)
             GLES30.glUniform1f(GLES30.glGetUniformLocation(partProg, "u_flakeSize"), st.flakeSize)
+            GLES30.glUniform1f(GLES30.glGetUniformLocation(partProg, "u_nightBlend"), smoothNightBlend)
             GLES30.glUniform1i(GLES30.glGetUniformLocation(partProg, "u_splitCompare"), if (st.splitCompare) 1 else 0)
             GLES30.glUniform1f(GLES30.glGetUniformLocation(partProg, "u_splitPos"), st.splitPos)
             GLES30.glDrawArraysInstanced(GLES30.GL_TRIANGLE_STRIP, 0, 4, activeCount)
@@ -283,6 +360,51 @@ class SnowRenderer(
         }
 
         onAmbientUpdate?.invoke(st.wind, abs(gustVelocity))
+    }
+
+    private fun runAmbientAndAlignmentPass(st: SnowState) {
+        try {
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, alignFbo)
+            GLES30.glViewport(0, 0, alignW, alignH)
+            GLES30.glDisable(GLES30.GL_BLEND)
+            GLES30.glUseProgram(blitProg)
+            bindTex(0, bgTex[bgIdx], blitProg, "u_tex")
+            GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
+            alignBuf.rewind()
+            GLES30.glReadPixels(0, 0, alignW, alignH, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, alignBuf)
+            alignBuf.rewind()
+            alignBuf.get(alignBytes)
+
+            var lumSum = 0.0
+            var p = 0
+            while (p + 2 < alignBytes.size) {
+                val r = alignBytes[p].toInt() and 0xFF
+                val g = alignBytes[p + 1].toInt() and 0xFF
+                val b = alignBytes[p + 2].toInt() and 0xFF
+                lumSum += (r * 0.299 + g * 0.587 + b * 0.114) / 255.0
+                p += 4
+            }
+            ambientEstimate = (lumSum / (alignW * alignH)).toFloat()
+
+            val edges = baseEdges
+            if (st.source == "tapo" && st.engineMode == "twin" && edges != null) {
+                val liveEdges = AlignmentTracker.computeEdgeMap(alignBytes, alignW, alignH)
+                val res = AlignmentTracker.estimateShiftAndScore(liveEdges, edges, alignW, alignH, 3)
+                if (res.status == "nudged") {
+                    consecutiveNudged++
+                } else {
+                    consecutiveNudged = 0
+                    if (res.status == "shifted") {
+                        targetOffX = res.dxUv
+                        targetOffY = res.dyUv
+                    } else {
+                        targetOffX = 0f
+                        targetOffY = 0f
+                    }
+                }
+                onAlignmentChange?.invoke(res, consecutiveNudged)
+            }
+        } catch (_: Exception) {}
     }
 
     fun release() {
@@ -306,7 +428,6 @@ class SnowRenderer(
             val outPixels = IntArray(srcW * srcH)
             buf.rewind()
             buf.asIntBuffer().get(pixels)
-            // Flip rows vertically and swap ABGR->ARGB for Android Bitmap
             for (y in 0 until srcH) {
                 val srcOff = y * srcW
                 val dstOff = (srcH - 1 - y) * srcW
@@ -329,16 +450,42 @@ class SnowRenderer(
         }
     }
 
+    private fun cacheBaseEdgesFromBitmap(bmpBottomUp: Bitmap) {
+        try {
+            val scaled = Bitmap.createScaledBitmap(bmpBottomUp, alignW, alignH, true)
+            val argb = if (scaled.config == Bitmap.Config.ARGB_8888) {
+                scaled
+            } else {
+                scaled.copy(Bitmap.Config.ARGB_8888, false)
+            }
+            val buf = ByteBuffer.allocate(alignW * alignH * 4)
+            argb.copyPixelsToBuffer(buf)
+            if (argb !== scaled) argb.recycle()
+            if (scaled !== bmpBottomUp) scaled.recycle()
+            baseEdges = AlignmentTracker.computeEdgeMap(buf.array(), alignW, alignH)
+            targetOffX = 0f
+            targetOffY = 0f
+            twinOffX = 0f
+            twinOffY = 0f
+            consecutiveNudged = 0
+        } catch (_: Exception) {
+            baseEdges = null
+        }
+    }
+
     private fun loadTwinOrDemoTextures() {
-        val loadedCustomSnow = if (snowTwinFile.exists()) loadFileTexture(snowTwinTex, snowTwinFile) else false
-        if (loadedCustomSnow) {
-            val loadedBase = if (baseSnapFile.exists()) loadFileTexture(baseSnapTex, baseSnapFile) else false
-            if (!loadedBase) loadAssetTexture(baseSnapTex, "demo-clear.jpg")
+        val loadedCustomDay = if (snowTwinDayFile.exists()) loadFileTexture(snowTwinTex, snowTwinDayFile) else false
+        if (loadedCustomDay) {
+            val loadedBase = if (baseSnapFile.exists()) loadFileTexture(baseSnapTex, baseSnapFile, cacheEdges = true) else false
+            if (!loadedBase) loadAssetTexture(baseSnapTex, "demo-clear.jpg", cacheEdges = true)
             hasTwin = true
         } else {
-            loadAssetTexture(baseSnapTex, "demo-clear.jpg")
+            loadAssetTexture(baseSnapTex, "demo-clear.jpg", cacheEdges = true)
             hasTwin = loadAssetTexture(snowTwinTex, "demo-snow.jpg")
         }
+
+        val loadedCustomNight = if (snowTwinNightFile.exists()) loadFileTexture(snowTwinNightTex, snowTwinNightFile) else false
+        hasNightTwin = if (loadedCustomNight) true else loadAssetTexture(snowTwinNightTex, "demo-snow-night.jpg")
     }
 
     private fun flipVertical(src: Bitmap): Bitmap {
@@ -346,13 +493,14 @@ class SnowRenderer(
         return Bitmap.createBitmap(src, 0, 0, src.width, src.height, m, false)
     }
 
-    private fun loadAssetTexture(tex: Int, assetName: String): Boolean {
+    private fun loadAssetTexture(tex: Int, assetName: String, cacheEdges: Boolean = false): Boolean {
         return try {
             val bmp = context.assets.open(assetName).use { BitmapFactory.decodeStream(it) } ?: return false
             val flipped = flipVertical(bmp)
             if (flipped !== bmp) bmp.recycle()
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex)
             GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, flipped, 0)
+            if (cacheEdges) cacheBaseEdgesFromBitmap(flipped)
             flipped.recycle()
             true
         } catch (_: Exception) {
@@ -360,13 +508,14 @@ class SnowRenderer(
         }
     }
 
-    private fun loadFileTexture(tex: Int, file: File): Boolean {
+    private fun loadFileTexture(tex: Int, file: File, cacheEdges: Boolean = false): Boolean {
         return try {
             val bmp = BitmapFactory.decodeFile(file.absolutePath) ?: return false
             val flipped = flipVertical(bmp)
             if (flipped !== bmp) bmp.recycle()
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex)
             GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, flipped, 0)
+            if (cacheEdges) cacheBaseEdgesFromBitmap(flipped)
             flipped.recycle()
             true
         } catch (_: Exception) {
@@ -439,7 +588,14 @@ void main() {
 }
 """
 
-        // Animated Demo Backyard blit (subtle drifting cloud shadow proves live lighting tracking!)
+        private const val BLIT_FRAG = """#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 outColor;
+uniform sampler2D u_tex;
+void main() { outColor = texture(u_tex, v_uv); }
+"""
+
         private const val SRC_2D_FRAG = """#version 300 es
 precision highp float;
 in vec2 v_uv;
@@ -490,14 +646,20 @@ out vec4 outColor;
 uniform sampler2D u_video;
 uniform sampler2D u_bg;
 uniform sampler2D u_snowTwin;
+uniform sampler2D u_snowTwinNight;
 uniform sampler2D u_baseSnap;
 
 uniform int u_engineMode;
 uniform int u_hasTwin;
+uniform int u_hasNightTwin;
 uniform vec2 u_resolution;
+uniform vec2 u_uvScale;
+uniform vec2 u_uvOffset;
 uniform vec2 u_texelSize;
+uniform vec2 u_twinOffset;
 uniform float u_time;
 uniform float u_groundSnow;
+uniform float u_nightBlend;
 uniform float u_haze;
 uniform float u_frost;
 uniform float u_horizon;
@@ -545,39 +707,53 @@ vec3 blur5(sampler2D t, vec2 uv, vec2 s) {
 }
 
 void main() {
-    vec2 uv = clamp(v_uv, 0.001, 0.999);
+    vec2 mUv = v_uv * u_uvScale + u_uvOffset;
+    vec2 uv = clamp(mUv, 0.001, 0.999);
+    vec2 twinUv = clamp(uv + u_twinOffset, 0.001, 0.999);
     vec3 live = texture(u_video, uv).rgb;
 
     if (u_splitCompare == 1 && v_uv.x < u_splitPos) {
-        float distLine = abs(v_uv.x - u_splitPos) * u_resolution.x;
         vec3 left = live;
-        if (distLine < 2.0) left = mix(left, vec3(0.95, 0.97, 1.0), 0.85);
+        if (abs(v_uv.x - u_splitPos) * u_resolution.x < 2.0) left = mix(left, vec3(0.95, 0.97, 1.0), 0.85);
         outColor = vec4(left, 1.0);
         return;
     }
 
+    // 9-tap soft-erosion motion cutout (suppresses tree-branch jitter)
     float motion = 0.0;
     if (u_motionCutout > 0.01) {
-        vec2 ms = u_texelSize * 2.5;
-        float d = length(live - texture(u_bg, uv).rgb);
-        d += length(texture(u_video, clamp(uv + vec2(ms.x, 0.0), 0.0, 1.0)).rgb - texture(u_bg, clamp(uv + vec2(ms.x, 0.0), 0.0, 1.0)).rgb);
-        d += length(texture(u_video, clamp(uv - vec2(ms.x, 0.0), 0.0, 1.0)).rgb - texture(u_bg, clamp(uv - vec2(ms.x, 0.0), 0.0, 1.0)).rgb);
-        motion = smoothstep(0.075, 0.21, d / 3.0) * u_motionCutout;
+        vec2 ms = u_texelSize * 2.8;
+        float sumD = 0.0;
+        float minD = 10.0;
+        for (int oy = -1; oy <= 1; oy++) {
+            for (int ox = -1; ox <= 1; ox++) {
+                vec2 suv = clamp(uv + vec2(float(ox) * ms.x, float(oy) * ms.y), 0.0, 1.0);
+                float d = length(texture(u_video, suv).rgb - texture(u_bg, suv).rgb);
+                sumD += d;
+                minD = min(minD, d);
+            }
+        }
+        float filtered = mix(sumD / 9.0, minD * 1.35, 0.48);
+        motion = smoothstep(0.08, 0.22, filtered) * u_motionCutout;
     }
 
     float drift = fbm(uv * vec2(7.5, 6.0) + vec2(2.1, 4.3));
     vec3 scene = live;
 
     if (u_engineMode == 0 && u_hasTwin == 1) {
-        vec3 twinRaw = texture(u_snowTwin, uv).rgb;
+        vec3 dayTwin = texture(u_snowTwin, twinUv).rgb;
+        vec3 nightTwin = u_hasNightTwin == 1 ? texture(u_snowTwinNight, twinUv).rgb : (dayTwin * vec3(0.24, 0.30, 0.44));
+        vec3 twinRaw = mix(dayTwin, nightTwin, u_nightBlend);
+
         vec3 liveAvg = blur5(u_video, uv, vec2(0.045));
-        vec3 baseAvg = blur5(u_baseSnap, uv, vec2(0.045));
+        vec3 baseAvg = blur5(u_baseSnap, twinUv, vec2(0.045));
         float ratio = clamp(max(0.04, luma(liveAvg)) / max(0.04, luma(baseAvg)), 0.30, 1.65);
         vec3 relTint = clamp((liveAvg + 0.08) / (baseAvg + 0.08), 0.65, 1.45);
-        float lumRatio = mix(1.0, ratio, u_lightingAdapt);
-        vec3 adapted = clamp(twinRaw * mix(vec3(lumRatio), relTint * 0.98, u_lightingAdapt * 0.45), 0.0, 1.0);
+        float adapt = u_lightingAdapt * (1.0 - u_nightBlend * (u_hasNightTwin == 1 ? 0.65 : 0.0));
+        float lumRatio = mix(1.0, ratio, adapt);
+        vec3 adapted = clamp(twinRaw * mix(vec3(lumRatio), relTint * 0.98, adapt * 0.45), 0.0, 1.0);
 
-        float diff = clamp((luma(twinRaw) - luma(texture(u_baseSnap, uv).rgb)) * 1.4, -0.1, 0.8);
+        float diff = clamp((luma(dayTwin) - luma(texture(u_baseSnap, twinUv).rgb)) * 1.4, -0.1, 0.8);
         float thr = clamp(0.68 - diff * 0.55 - (drift - 0.5) * 0.36 - (1.0 - uv.y) * 0.16, 0.02, 0.98);
         float accum = 0.0;
         if (u_groundSnow > 0.002) {
@@ -585,7 +761,8 @@ void main() {
             accum = mix(accum, smoothstep(0.0, 0.15, u_groundSnow), smoothstep(0.82, 1.0, u_groundSnow));
         }
         accum *= (1.0 - motion * 0.92);
-        scene = mix(live, adapted, accum);
+        vec3 gradedBase = mix(live, live * vec3(0.32, 0.38, 0.54), u_nightBlend * 0.65);
+        scene = mix(gradedBase, adapted, accum);
         scene = mix(scene, vec3(luma(scene)) * vec3(0.92, 0.97, 1.05), 0.18 * u_groundSnow * (1.0 - accum * 0.5));
     } else {
         float lum = luma(live);
@@ -595,19 +772,27 @@ void main() {
         float hy = 1.0 - u_horizon;
         float below = 1.0 - smoothstep(hy - 0.16, hy + 0.09, uv.y);
         float sky = smoothstep(0.56, 0.78, lum) * (1.0 - smoothstep(0.18, 0.42, sat)) * smoothstep(hy - 0.18, hy + 0.04, uv.y);
-        vec2 dx = vec2(u_texelSize.x * 2.0, 0.0);
-        vec2 dy = vec2(0.0, u_texelSize.y * 2.0);
-        float gY = abs(luma(texture(u_video, clamp(uv + dy, 0.0, 1.0)).rgb) - luma(texture(u_video, clamp(uv - dy, 0.0, 1.0)).rgb));
-        float gX = abs(luma(texture(u_video, clamp(uv + dx, 0.0, 1.0)).rgb) - luma(texture(u_video, clamp(uv - dx, 0.0, 1.0)).rgb));
-        float ledge = smoothstep(0.035, 0.16, gY - gX * 0.75) * smoothstep(0.22, 0.72, lum + 0.15);
+
+        vec2 dx1 = vec2(u_texelSize.x * 2.0, 0.0);
+        vec2 dy1 = vec2(0.0, u_texelSize.y * 2.0);
+        vec2 dx2 = vec2(u_texelSize.x * 6.0, 0.0);
+        vec2 dy2 = vec2(0.0, u_texelSize.y * 6.0);
+        float gY = abs(luma(texture(u_video, clamp(uv + dy1, 0.0, 1.0)).rgb) - luma(texture(u_video, clamp(uv - dy1, 0.0, 1.0)).rgb)) * 0.6
+                 + abs(luma(texture(u_video, clamp(uv + dy2, 0.0, 1.0)).rgb) - luma(texture(u_video, clamp(uv - dy2, 0.0, 1.0)).rgb)) * 0.4;
+        float gX = abs(luma(texture(u_video, clamp(uv + dx1, 0.0, 1.0)).rgb) - luma(texture(u_video, clamp(uv - dx1, 0.0, 1.0)).rgb)) * 0.6
+                 + abs(luma(texture(u_video, clamp(uv + dx2, 0.0, 1.0)).rgb) - luma(texture(u_video, clamp(uv - dx2, 0.0, 1.0)).rgb)) * 0.4;
+        float ledge = smoothstep(0.032, 0.15, gY - gX * 0.78) * smoothstep(0.20, 0.72, lum + 0.15);
         float green = smoothstep(-0.02, 0.09, live.g - live.r * 0.92) * smoothstep(-0.03, 0.09, live.g - live.b * 0.95);
         float ground = smoothstep(hy + 0.04, 0.14, uv.y);
-        float affinity = (ground * (0.58 + green * 0.65) + ledge * 0.92) * below * clamp(1.0 - sky * 0.95, 0.0, 1.0);
+        float affinity = (ground * (0.58 + green * 0.65) + ledge * 0.96) * below * clamp(1.0 - sky * 0.95, 0.0, 1.0);
         float mask = smoothstep(0.58 - u_groundSnow * 0.66 - (drift - 0.5) * 0.30, 0.86 - u_groundSnow * 0.58, affinity * (0.55 + u_groundSnow * 0.65));
         mask = max(mask, smoothstep(0.18, 0.95, u_groundSnow) * green * below * (0.45 + drift * 0.55));
         mask *= (1.0 - motion * 0.92);
-        vec3 snowCol = mix(vec3(0.57, 0.67, 0.82), vec3(0.95, 0.97, 1.0), smoothstep(0.08, 0.72, lum * 1.15));
-        vec3 graded = mix(live, vec3(lum) * vec3(0.91, 0.96, 1.05), 0.28 * u_groundSnow + 0.08);
+
+        vec3 snowShad = mix(vec3(0.57, 0.67, 0.82), vec3(0.11, 0.15, 0.24), u_nightBlend);
+        vec3 snowLit = mix(vec3(0.95, 0.97, 1.0), vec3(0.42, 0.50, 0.64), u_nightBlend);
+        vec3 snowCol = mix(snowShad, snowLit, smoothstep(0.08, 0.72, lum * 1.15));
+        vec3 graded = mix(live, vec3(lum) * mix(vec3(0.91, 0.96, 1.05), vec3(0.36, 0.44, 0.64), u_nightBlend), 0.28 * u_groundSnow + 0.08 + u_nightBlend * 0.35);
         scene = mix(graded, snowCol, clamp(mask, 0.0, 0.94));
     }
 
@@ -615,7 +800,8 @@ void main() {
         float hy = 1.0 - u_horizon;
         float band = exp(-pow((uv.y - hy) * 2.5, 2.0));
         float amt = clamp((band * 0.78 + smoothstep(0.05, 0.95, uv.y) * 0.32) * u_haze * 0.70, 0.0, 0.75);
-        scene = mix(scene, vec3(0.82, 0.87, 0.94), amt);
+        vec3 mistCol = mix(vec3(0.82, 0.87, 0.94), vec3(0.11, 0.15, 0.24), u_nightBlend * 0.92);
+        scene = mix(scene, mistCol, amt);
     }
 
     if (u_frost > 0.005) {
@@ -626,8 +812,9 @@ void main() {
         float ice = ridgedFbm(v_uv * asp * 7.5 + vec2(4.2, 1.7));
         float reach = u_frost * 0.34;
         float fm = clamp(smoothstep(reach, reach * 0.12 - 0.08, edge - (ice - 0.5) * 0.18) * (0.45 + u_frost * 0.55), 0.0, 0.86);
-        vec3 iceCol = mix(vec3(0.76, 0.85, 0.96), vec3(0.95, 0.98, 1.0), ice);
-        scene = mix(scene, iceCol, fm * 0.80);
+        vec3 dayIce = mix(vec3(0.76, 0.85, 0.96), vec3(0.95, 0.98, 1.0), ice);
+        vec3 nightIce = mix(vec3(0.18, 0.25, 0.38), vec3(0.55, 0.66, 0.82), ice);
+        scene = mix(scene, mix(dayIce, nightIce, u_nightBlend * 0.85), fm * 0.80);
     }
 
     if (u_splitCompare == 1 && abs(v_uv.x - u_splitPos) * u_resolution.x < 2.0) {
@@ -638,7 +825,7 @@ void main() {
 }
 """
 
-        // Single-draw-call instanced snow particles (far mist -> mid tumble -> foreground bokeh)
+        // Single-draw-call instanced snow particles with OLED local scene lighting
         private const val PARTICLE_VERT = """#version 300 es
 precision highp float;
 uniform float u_aspect;
@@ -650,7 +837,7 @@ uniform float u_flakeSize;
 out vec2 v_local;
 out float v_alpha;
 out float v_soft;
-out float v_screenX;
+out vec2 v_screenUv;
 
 float hash(float n) { return fract(sin(n) * 43758.5453123); }
 
@@ -661,7 +848,6 @@ void main() {
     float r3 = hash(id * 3.71 + 4.3);
     float r4 = hash(id * 5.19 + 8.1);
 
-    // Depth tier: most flakes far/mid, ~7% large foreground lens bokeh
     float depth = (r4 > 0.93) ? (0.85 + r1 * 0.15) : (0.12 + r4 * 0.72);
     float speedMult = mix(0.28, 1.85, depth);
     float windMult = mix(0.18, 1.75, depth);
@@ -671,7 +857,7 @@ void main() {
 
     vec2 corner = vec2((gl_VertexID & 1) == 0 ? -1.0 : 1.0, (gl_VertexID & 2) == 0 ? -1.0 : 1.0);
     v_local = corner;
-    v_screenX = x;
+    v_screenUv = vec2(x, y);
 
     float baseRadius = mix(0.0028, 0.022, depth * depth) * (0.65 + u_flakeSize * 0.75);
     float stretch = 1.0 + clamp(abs(u_wind) * 1.05 * depth, 0.0, 1.4);
@@ -680,8 +866,7 @@ void main() {
     vec2 rot = vec2(scaled.x * cos(ang) - scaled.y * sin(ang), scaled.x * sin(ang) + scaled.y * cos(ang));
     rot.x /= max(1.0, u_aspect);
 
-    vec2 centerClip = vec2(x, y) * 2.0 - 1.0;
-    gl_Position = vec4(centerClip + rot, 0.0, 1.0);
+    gl_Position = vec4(vec2(x, y) * 2.0 - 1.0 + rot, 0.0, 1.0);
 
     v_alpha = (r4 > 0.93) ? (0.16 + 0.18 * r3) : mix(0.26, 0.82, depth);
     v_soft = (r4 > 0.93) ? 0.06 : mix(0.32, 0.22, depth);
@@ -693,16 +878,38 @@ precision highp float;
 in vec2 v_local;
 in float v_alpha;
 in float v_soft;
-in float v_screenX;
+in vec2 v_screenUv;
+uniform sampler2D u_video;
+uniform sampler2D u_snowTwin;
+uniform sampler2D u_snowTwinNight;
+uniform int u_hasTwin;
+uniform int u_hasNightTwin;
+uniform vec2 u_uvScale;
+uniform vec2 u_uvOffset;
+uniform float u_nightBlend;
 uniform int u_splitCompare;
 uniform float u_splitPos;
 out vec4 outColor;
 void main() {
-    if (u_splitCompare == 1 && v_screenX < u_splitPos) discard;
+    if (u_splitCompare == 1 && v_screenUv.x < u_splitPos) discard;
     float d = length(v_local);
     float a = smoothstep(1.0, v_soft, d) * v_alpha;
     if (a < 0.01) discard;
-    outColor = vec4(0.96, 0.98, 1.0, a);
+
+    vec2 mUv = clamp(v_screenUv * u_uvScale + u_uvOffset, 0.001, 0.999);
+    vec3 bg = texture(u_video, mUv).rgb;
+    if (u_hasNightTwin == 1 && u_nightBlend > 0.01) {
+        bg = mix(bg, texture(u_snowTwinNight, mUv).rgb, u_nightBlend);
+    } else if (u_hasTwin == 1 && u_nightBlend > 0.01) {
+        bg = mix(bg, texture(u_snowTwin, mUv).rgb * vec3(0.24, 0.30, 0.44), u_nightBlend);
+    }
+    float lum = dot(bg, vec3(0.299, 0.587, 0.114));
+    float warm = clamp((bg.r - bg.b) * 1.4, 0.0, 1.0);
+    vec3 dayCol = vec3(0.96, 0.98, 1.0);
+    vec3 nightCool = mix(vec3(0.32, 0.39, 0.52), vec3(0.78, 0.85, 0.96), smoothstep(0.08, 0.65, lum));
+    vec3 nightCol = mix(nightCool, vec3(1.0, 0.86, 0.64), warm * 0.65 * smoothstep(0.15, 0.55, lum));
+    float nightAlpha = mix(1.0, mix(0.62, 0.95, smoothstep(0.06, 0.55, lum)), u_nightBlend);
+    outColor = vec4(mix(dayCol, nightCol, u_nightBlend), a * nightAlpha);
 }
 """
     }

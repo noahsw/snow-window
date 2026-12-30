@@ -1,19 +1,24 @@
 import { SnowWindowEngine } from './snow-engine.js';
 import { WinterAudioEngine } from './audio.js';
+import { MseTapoPlayer } from './mse-player.js';
 
 const $ = (id) => document.getElementById(id);
 
 let engine;
 let audio;
 let ws;
+let msePlayer;
 let reconnectTimer;
 let hudTimer;
-let hasCustomTwin = false;
+let hasCustomDayTwin = false;
+let hasCustomNightTwin = false;
 let decodingFrame = false;
 let pendingBlob = null;
+let cameraStatus = { status: 'disconnected', transport: 'fmp4' };
 let state = {
   source: 'demo',
   engineMode: 'twin',
+  nightMode: 'auto',
   groundSnow: 0.78,
   snowfall: 0.62,
   wind: 0.32,
@@ -28,6 +33,7 @@ let state = {
   autoBuildup: false,
   autoBuildupMinutes: 10,
   autoBuildupStartedAt: null,
+  autoNudgeFallback: true,
   audioEnabled: false,
   windVolume: 0.55,
   fireplaceVolume: 0.35,
@@ -42,15 +48,38 @@ function revealHud() {
   }, 4000);
 }
 
-async function reloadTwin() {
+async function reloadTwins() {
   try {
-    if (hasCustomTwin) {
-      await engine.loadTwinUrls('/api/twin/snow', '/api/twin/base');
+    const dayUrl = hasCustomDayTwin ? '/api/twin/snow?slot=day' : '/assets/demo-snow.jpg';
+    const baseUrl = hasCustomDayTwin ? '/api/twin/base?slot=day' : '/assets/demo-clear.jpg';
+    const nightUrl = hasCustomNightTwin ? '/api/twin/snow?slot=night' : '/assets/demo-snow-night.jpg';
+    if (!hasCustomDayTwin && !hasCustomNightTwin) {
+      await engine.loadDemoAssets('/assets/demo-clear.jpg', '/assets/demo-snow.jpg', '/assets/demo-snow-night.jpg');
     } else {
-      await engine.loadDemoAssets('/assets/demo-clear.jpg', '/assets/demo-snow.jpg');
+      await engine.loadTwinUrls(dayUrl, baseUrl, nightUrl);
     }
   } catch {
     // Ignore transient reload error
+  }
+}
+
+function syncMsePlayer() {
+  const wantMse = state.source === 'tapo' && cameraStatus.transport === 'fmp4' && MseTapoPlayer.isSupported();
+  if (wantMse) {
+    if (!msePlayer) {
+      msePlayer = new MseTapoPlayer({
+        onVideoReady: (video) => engine.setTapoVideoElement(video),
+        onError: () => {
+          if (msePlayer) { msePlayer.stop(); msePlayer = null; }
+          engine.setTapoVideoElement(null);
+        },
+      });
+      msePlayer.start();
+    }
+  } else if (msePlayer) {
+    msePlayer.stop();
+    msePlayer = null;
+    engine.setTapoVideoElement(null);
   }
 }
 
@@ -87,9 +116,7 @@ function handleBinaryFrame(blob) {
     try {
       const bitmap = await createImageBitmap(next);
       engine.pushTapoBitmap(bitmap);
-    } catch {
-      // Ignore corrupt frame
-    }
+    } catch {}
     step();
   };
   step();
@@ -121,18 +148,25 @@ function connectWs() {
 
     if (msg.type === 'init') {
       state = { ...state, ...msg.state };
-      hasCustomTwin = Boolean(msg.hasCustomTwin);
+      cameraStatus = msg.cameraStatus || cameraStatus;
+      hasCustomDayTwin = Boolean(msg.hasCustomDayTwin ?? msg.hasCustomTwin);
+      hasCustomNightTwin = Boolean(msg.hasCustomNightTwin);
       engine.setState(state);
-      await reloadTwin();
+      syncMsePlayer();
+      await reloadTwins();
       if (msg.hasCustomMask) await loadMask();
       syncAudio();
     } else if (msg.type === 'state' && msg.state) {
       state = { ...state, ...msg.state };
       engine.setState(state);
+      syncMsePlayer();
       if (msg.state.audioEnabled !== undefined && audio.ctx) {
         audio.setEnabled(msg.state.audioEnabled);
       }
       syncAudio();
+    } else if (msg.type === 'cameraStatus' && msg.status) {
+      cameraStatus = msg.status;
+      syncMsePlayer();
     } else if (msg.type === 'gust') {
       engine.triggerGust(msg.strength || 0.9, msg.direction || 1);
       audio.update({
@@ -142,8 +176,15 @@ function connectWs() {
         gust: msg.strength || 0.9,
       });
     } else if (msg.type === 'twinUpdated') {
-      hasCustomTwin = msg.source !== 'demo';
-      await reloadTwin();
+      if (msg.source === 'demo') {
+        hasCustomDayTwin = Boolean(msg.hasCustomDayTwin);
+        hasCustomNightTwin = Boolean(msg.hasCustomNightTwin);
+      } else if (msg.slot === 'night') {
+        hasCustomNightTwin = true;
+      } else {
+        hasCustomDayTwin = true;
+      }
+      await reloadTwins();
     } else if (msg.type === 'maskUpdated') {
       if (msg.cleared) engine.setPaintMask(null);
       else await loadMask();
@@ -161,36 +202,33 @@ async function fetchQr() {
     const info = await res.json();
     if (info.remoteQrSvg) $('tvQrSvg').innerHTML = info.remoteQrSvg;
     $('tvQrUrl').textContent = info.remoteUrl;
-  } catch {
-    // Non-fatal
-  }
+  } catch {}
 }
 
 async function toggleFullscreen() {
   try {
-    if (!document.fullscreenElement) {
-      await document.documentElement.requestFullscreen();
-    } else {
-      await document.exitFullscreen();
-    }
-  } catch {
-    // Some TV browsers ignore programmatic fullscreen
-  }
+    if (!document.fullscreenElement) await document.documentElement.requestFullscreen();
+    else await document.exitFullscreen();
+  } catch {}
 }
 
 async function boot() {
-  engine = new SnowWindowEngine($('tvCanvas'));
+  engine = new SnowWindowEngine($('tvCanvas'), {
+    onAlignmentChange: (res) => {
+      if (res.consecutiveNudged >= 2 && state.autoNudgeFallback && state.engineMode === 'twin') {
+        state = { ...state, engineMode: 'shader' };
+        engine.setState(state);
+      }
+    },
+  });
   audio = new WinterAudioEngine();
 
-  await engine.loadDemoAssets('/assets/demo-clear.jpg', '/assets/demo-snow.jpg');
+  await engine.loadDemoAssets('/assets/demo-clear.jpg', '/assets/demo-snow.jpg', '/assets/demo-snow-night.jpg');
   engine.start();
   fetchQr();
   connectWs();
 
-  // Gentle auto-fade hint after 5 seconds
   setTimeout(() => $('tvHint').classList.add('is-hidden'), 5000);
-
-  // Move mouse/tap briefly reveals minimal HUD
   window.addEventListener('pointermove', revealHud, { passive: true });
   $('tvCanvas').addEventListener('click', async () => {
     $('tvHint').classList.add('is-hidden');
@@ -201,7 +239,6 @@ async function boot() {
     revealHud();
   });
   $('tvCanvas').addEventListener('dblclick', toggleFullscreen);
-
   $('tvFullBtn').addEventListener('click', toggleFullscreen);
   $('tvAudioBtn').addEventListener('click', async () => {
     await audio.setEnabled(!audio.enabled);
