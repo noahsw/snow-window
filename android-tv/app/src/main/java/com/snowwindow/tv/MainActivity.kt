@@ -109,8 +109,9 @@ class MainActivity : Activity() {
         root.addView(
             qrCard,
             FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT).apply {
-                gravity = Gravity.BOTTOM or Gravity.END
-                setMargins(0, 0, dp(32), dp(32))
+                // Clear of the quick bar along the bottom
+                gravity = Gravity.CENTER_VERTICAL or Gravity.END
+                setMargins(0, 0, dp(32), 0)
             },
         )
 
@@ -527,9 +528,12 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(16), dp(14), dp(16), dp(14))
             background = pillBg(Color.parseColor("#D90D1117"), Color.parseColor("#2EFFFFFF"), dp(16))
+            // Only showQr brings it up, so a TV that is already set up opens on nothing but the yard
+            visibility = View.GONE
+            alpha = 0f
             addView(
                 TextView(context).apply {
-                    text = "Point your phone's camera here"
+                    text = "Scan with your phone"
                     setTextColor(Color.parseColor("#F3F6FA"))
                     textSize = 13f
                     setTypeface(typeface, Typeface.BOLD)
