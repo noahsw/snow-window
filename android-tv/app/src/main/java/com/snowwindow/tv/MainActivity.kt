@@ -8,6 +8,7 @@ import android.opengl.GLSurfaceView
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
@@ -21,12 +22,10 @@ import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Standalone fullscreen Sony Android TV / Google TV activity (v1.2).
- * Features persistent state, Day/Night Twins, auto-slot & budget-capped auto-capture,
- * live SSE phone sync, PIN rotation, and Sony remote D-pad controls.
+ * The fullscreen snowy window: picture, on-screen messages, remote control keys and the phone page's server.
+ * Everyday controls sit in the quick bar; anything technical is behind its Advanced button.
  */
 class MainActivity : Activity() {
     private val uiHandler = Handler(Looper.getMainLooper())
@@ -46,7 +45,8 @@ class MainActivity : Activity() {
     private lateinit var toastPill: TextView
 
     private val autoCaptureExecutor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
-    private val autoCaptureInFlight = AtomicBoolean(false)
+    private val makeExecutor = Executors.newSingleThreadExecutor()
+    private lateinit var snowMaker: SnowMaker
     @Volatile private var autoCaptureStability = AutoCapturePolicy.StabilityState()
 
     @Volatile private var state = SnowState()
@@ -75,12 +75,8 @@ class MainActivity : Activity() {
         }
 
         rtspPlayer = TapoRtspPlayer(this) { statusJson ->
-            if (::webServer.isInitialized) webServer.broadcastEvent("camera", statusJson)
-            val stStr = statusJson.optString("status")
-            if (stStr == "live") {
-                val fb = statusJson.optBoolean("fallbackActive", false)
-                showToast(if (fb) "Tapo C120 live (stream2)" else "Tapo C120 live")
-            }
+            if (::webServer.isInitialized) webServer.broadcastEvent("camera", withSavedViews(statusJson))
+            onCameraStatus(statusJson.optString("status"))
         }
 
         renderer = SnowRenderer(
@@ -113,8 +109,9 @@ class MainActivity : Activity() {
         root.addView(
             qrCard,
             FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT).apply {
-                gravity = Gravity.BOTTOM or Gravity.END
-                setMargins(0, 0, dp(32), dp(32))
+                // Clear of the quick bar along the bottom
+                gravity = Gravity.CENTER_VERTICAL or Gravity.END
+                setMargins(0, 0, dp(32), 0)
             },
         )
 
@@ -153,25 +150,31 @@ class MainActivity : Activity() {
                 override fun getState(): SnowState = state
                 override fun updateState(patch: JSONObject): SnowState {
                     val next = state.applyJsonPatch(patch)
-                    applyState(next, announce = patch.has("preset") && patch.optString("preset") != "custom")
-                    return next
+                    val finished = next.setupDone && !state.setupDone
+                    applyState(
+                        if (finished) next.finishSetup() else next,
+                        announce = !finished && patch.has("preset") && patch.optString("preset") != "custom",
+                    )
+                    return state
                 }
                 override fun triggerGust() {
                     val dir = if (state.wind >= 0f) 1f else -1f
                     renderer.triggerGust(0.95f, dir)
                     showToast("Wind gust")
                 }
-                override fun getCameraStatus(): JSONObject = rtspPlayer.getStatusJson()
+                override fun getCameraStatus(): JSONObject = withSavedViews(rtspPlayer.getStatusJson())
                 override fun connectTapo(config: TapoConfig): JSONObject {
+                    uiHandler.post { announceCamera = true }
+                    val previousHost = rtspPlayer.getStatusJson().optString("host")
+                    if (previousHost.isNotEmpty() && previousHost != config.host) renderer.clearSavedViews()
                     rtspPlayer.connect(config)
                     applyState(state.copy(source = "tapo"), announce = false)
-                    showToast("Connecting to Tapo C120…")
                     return rtspPlayer.getStatusJson()
                 }
                 override fun disconnectTapo(): JSONObject {
                     rtspPlayer.disconnect()
                     applyState(state.copy(source = "demo"), announce = false)
-                    showToast("Switched to Demo Backyard")
+                    showToast("Showing the demo yard")
                     return rtspPlayer.getStatusJson()
                 }
                 override fun captureSnapshotJpeg(): ByteArray? = renderer.captureSnapshotJpeg(glView)
@@ -184,35 +187,84 @@ class MainActivity : Activity() {
                     .put("fps", renderer.measuredFps.toDouble())
                 override fun onTwinUpdated(slot: String) {
                     renderer.requestTwinReload()
-                    when (slot) {
-                        "all" -> showToast("Snow Twins cleared")
-                        "night" -> {
-                            applyState(state.copy(engineMode = "twin", nightMode = "auto"), announce = false)
-                            showToast("Night Snow Twin updated!")
-                        }
-                        else -> {
-                            applyState(state.copy(engineMode = "twin", nightMode = "auto"), announce = false)
-                            showToast("Day Snow Twin updated!")
-                        }
-                    }
+                    if (slot != "all") applyState(state.copy(engineMode = "twin", nightMode = "auto"), announce = false)
                 }
-                override fun onDepthUpdated() {
-                    renderer.requestTwinReload()
-                    showToast(if (File(filesDir, "depth-map.img").exists()) "3D Depth Map updated!" else "3D Depth Map cleared")
+                override fun onDepthUpdated() = renderer.requestTwinReload()
+                override fun getPublicState(): JSONObject = state.toJson()
+                override fun getMakeStatus(): JSONObject = snowMaker.status
+                override fun makeItSnow(key: Pair<String, String>, keepKey: Boolean): Boolean {
+                    if (!snowMaker.begin()) return false
+                    makeExecutor.execute { snowMaker.run(key, keepKey) }
+                    return true
                 }
             },
         )
+        snowMaker = SnowMaker(filesDir, snowWork)
         webServer.start()
         refreshQrUi(pairingPin)
-        showQr(autoHideMs = 25_000L)
+        // Once set up, the window opens on the yard and nothing else
+        if (!state.setupDone) showQr(autoHideMs = 0L)
 
-        vault.loadTapoConfig()?.takeIf { it.host.isNotBlank() }?.let { saved ->
-            rtspPlayer.connect(saved)
-            applyState(state.copy(source = "tapo"), announce = false)
+        // Someone who chose the demo yard keeps it, even with a camera saved
+        if (state.source == "tapo") {
+            vault.loadTapoConfig()?.takeIf { it.host.isNotBlank() }?.let { rtspPlayer.connect(it) }
         }
 
         autoCaptureExecutor.scheduleWithFixedDelay({ checkAutoCapture() }, 60L, 60L, TimeUnit.SECONDS)
     }
+
+    private var announceCamera = false
+    private var cameraTrouble = false
+    private val cameraTroubleTask = Runnable { showToast(rtspPlayer.getStatusJson().optString("message"), 8_000L) }
+
+    /** Speaks up when a camera someone just added connects, or when the picture has been gone for a while. */
+    private fun onCameraStatus(status: String) {
+        if (status == "live" || status == "disconnected") {
+            uiHandler.removeCallbacks(cameraTroubleTask)
+            cameraTrouble = false
+            if (status == "live" && announceCamera) showToast("Your camera is connected")
+            if (status == "live") announceCamera = false
+        } else if (!cameraTrouble) {
+            cameraTrouble = true
+            uiHandler.postDelayed(cameraTroubleTask, 45_000L)
+        }
+    }
+
+    private val snowWork = object : SnowMaker.Work {
+        override fun cameraLiveMs(): Long? =
+            if (state.source == "tapo" && rtspPlayer.status == "live") SystemClock.elapsedRealtime() - rtspPlayer.liveSinceMs else null
+        override fun captureFrame(): ByteArray? = renderer.captureSnapshotJpeg(glView)
+        override fun slotNow(): String = AutoCapturePolicy.resolveSlot("auto", renderer.latestAmbientLuma)
+        override fun isVeryDark(): Boolean = renderer.latestAmbientLuma < 0.12f
+        override fun makeSnowy(frame: ByteArray, slot: String, key: Pair<String, String>): ByteArray =
+            AiSnowClient.generateSnowTwin(frame, timeOfDay = slot, apiKey = key.second, preferredProvider = key.first).bytes
+        override fun makeDepth(frame: ByteArray, key: Pair<String, String>): ByteArray =
+            AiSnowClient.generateDepthMap(frame, apiKey = key.second, preferredProvider = key.first).bytes
+        override fun onProgress(status: JSONObject) = webServer.broadcastEvent("make", status)
+        override fun onPicture(slot: String, key: Pair<String, String>, keepKey: Boolean) {
+            if (keepKey) vault.saveApiKey(key.first, key.second)
+            // Saved pictures of the old view would not line up with the new snow
+            renderer.clearSavedViews()
+            renderer.requestTwinReload()
+            uiHandler.post {
+                applyState(
+                    state.copy(engineMode = "twin", nightMode = "auto", autoCaptureTwins = keepKey, autoCaptureCount = 0)
+                        // A new picture later on keeps the look that was chosen since
+                        .let { if (it.setupDone) it else it.finishSetup() },
+                    announce = false,
+                )
+            }
+            webServer.broadcastEvent("twin", webServer.buildTwinStatusJson())
+        }
+        override fun onFinished() {
+            renderer.requestTwinReload()
+            webServer.broadcastEvent("twin", webServer.buildTwinStatusJson())
+        }
+    }
+
+    private fun withSavedViews(camera: JSONObject): JSONObject = camera
+        .put("showingSavedView", renderer.showingSavedView)
+        .put("savedViewCount", renderer.savedViewCount())
 
     private fun checkAutoCapture() {
         val st = state
@@ -232,7 +284,7 @@ class MainActivity : Activity() {
         )
         autoCaptureStability = decision.nextState
         val targetSlot = decision.targetSlot ?: return
-        if (resolvedKey == null || !autoCaptureInFlight.compareAndSet(false, true)) return
+        if (resolvedKey == null || !snowMaker.busy.compareAndSet(false, true)) return
 
         try {
             val snap = renderer.captureSnapshotJpeg(glView) ?: return
@@ -254,38 +306,19 @@ class MainActivity : Activity() {
             val nextCount = state.autoCaptureCount + 1
             applyState(state.copy(autoCaptureCount = nextCount, engineMode = "twin", nightMode = "auto"), announce = false)
             renderer.requestTwinReload()
-            if (::webServer.isInitialized) {
-                val depthFile = File(filesDir, "depth-map.img")
-                webServer.broadcastEvent(
-                    "twin",
-                    JSONObject()
-                        .put("hasDayTwin", File(filesDir, "snow-twin.img").exists())
-                        .put("hasNightTwin", File(filesDir, "snow-twin-night.img").exists())
-                        .put("hasDepthMap", depthFile.exists())
-                        .put("dayUpdatedAt", File(filesDir, "snow-twin.img").lastModified())
-                        .put("nightUpdatedAt", File(filesDir, "snow-twin-night.img").lastModified())
-                        .put("depthUpdatedAt", if (depthFile.exists()) depthFile.lastModified() else 0L)
-                        .put("depthOcclusion", state.depthOcclusion)
-                        .put("ambientLuma", renderer.latestAmbientLuma.toDouble())
-                        .put("detectedSlot", AutoCapturePolicy.resolveSlot("auto", renderer.latestAmbientLuma))
-                        .put("autoCaptureTwins", state.autoCaptureTwins)
-                        .put("autoCaptureCount", nextCount)
-                        .put("autoCaptureLimit", AutoCapturePolicy.MAX_AUTO_CAPTURES),
-                )
-            }
-            showToast(if (targetSlot == "night") "Auto-captured Night Snow Twin!" else "Auto-captured Day Snow Twin!")
+            webServer.broadcastEvent("twin", webServer.buildTwinStatusJson())
         } catch (_: Exception) {
             // Stay silent; cooldown prevents repeated retries/billing
         } finally {
-            autoCaptureInFlight.set(false)
+            snowMaker.busy.set(false)
         }
     }
 
     private fun refreshQrUi(pin: String) {
         val pairUrl = webServer.getPairingUrl()
         qrImage.setImageBitmap(QrMatrix.toBitmap(pairUrl, dp(164), 3))
-        qrUrlText.text = pairUrl.substringBefore("?") + "\nPIN: $pin"
-        qrPinHint.text = "Down toggles QR • PIN $pin"
+        qrUrlText.text = pairUrl.substringBefore("?")
+        qrPinHint.text = "PIN $pin"
     }
 
     private fun rotatePin() {
@@ -293,15 +326,16 @@ class MainActivity : Activity() {
         webServer.updatePin(newPin)
         refreshQrUi(newPin)
         showQr(autoHideMs = 30_000L)
-        showToast("New pairing PIN: $newPin")
+        showToast("New PIN: $newPin. Phones need to scan again.")
     }
 
     private fun applyState(next: SnowState, announce: Boolean) {
+        if (next.setupDone && !state.setupDone) uiHandler.post(hideQrTask)
         state = next
         vault.saveState(next)
         renderer.updateState(next)
         audioSynth.update(next.audioEnabled, next.wind, next.windVolume, next.fireplaceVolume, renderer.currentGust())
-        if (::webServer.isInitialized) webServer.broadcastEvent("state", next.toJson())
+        if (::webServer.isInitialized) webServer.broadcastEvent("state", state.toJson())
         if (announce) {
             val label = SnowPresets.byId(next.preset)?.label ?: next.preset
             showToast(label)
@@ -312,8 +346,11 @@ class MainActivity : Activity() {
         val list = SnowPresets.ALL
         val idx = list.indexOfFirst { it.id == state.preset }.let { if (it < 0) 1 else it }
         val nextPreset = list[(idx + delta + list.size) % list.size]
-        applyState(nextPreset.apply(state), announce = true)
+        pickScene(nextPreset)
     }
+
+    private fun pickScene(preset: SnowPreset) =
+        applyState(preset.apply(state), announce = true)
 
     private fun cycleNightMode() {
         val nextMode = when (state.nightMode) {
@@ -322,18 +359,25 @@ class MainActivity : Activity() {
             else -> "auto"
         }
         applyState(state.copy(nightMode = nextMode), announce = false)
-        showToast("Lighting: ${nextMode.replaceFirstChar { it.uppercase() }}")
+        showToast(when (nextMode) { "day" -> "Always daytime"; "night" -> "Always night"; else -> "Follows the real light" })
     }
 
     private fun showHud() {
         uiHandler.removeCallbacks(hideHudTask)
-        hudBar.visibility = View.VISIBLE
+        if (hudBar.visibility != View.VISIBLE) {
+            hudBar.visibility = View.VISIBLE
+            // Start on the scene that is showing, so a stray OK press changes nothing
+            val current = hudBar.findViewWithTag<View>(state.preset)?.takeIf { it.visibility == View.VISIBLE }
+            (current ?: hudBar.getChildAt(SnowPresets.ALL.size)).requestFocus()
+        }
         hudBar.animate().alpha(1f).setDuration(180).start()
-        uiHandler.postDelayed(hideHudTask, 5_000L)
+        uiHandler.postDelayed(hideHudTask, 8_000L)
     }
 
     private fun showQr(autoHideMs: Long = 18_000L) {
         uiHandler.removeCallbacks(hideQrTask)
+        // The TV may have joined the network, or changed address, since the app opened
+        refreshQrUi(pinGuard.getPin())
         qrCard.visibility = View.VISIBLE
         qrCard.animate().alpha(1f).setDuration(220).start()
         if (autoHideMs > 0) uiHandler.postDelayed(hideQrTask, autoHideMs)
@@ -348,13 +392,13 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun showToast(text: String) {
+    private fun showToast(text: String, ms: Long = 2_400L) {
         uiHandler.post {
             uiHandler.removeCallbacks(hideToastTask)
             toastPill.text = text
             toastPill.visibility = View.VISIBLE
             toastPill.animate().alpha(1f).setDuration(160).start()
-            uiHandler.postDelayed(hideToastTask, 2_400L)
+            uiHandler.postDelayed(hideToastTask, ms)
         }
     }
 
@@ -377,7 +421,15 @@ class MainActivity : Activity() {
                 return true
             }
             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_MENU -> { showHud(); return true }
-            KeyEvent.KEYCODE_DPAD_DOWN -> { toggleQr(); return true }
+            KeyEvent.KEYCODE_DPAD_DOWN -> {
+                if (hudBar.visibility == View.VISIBLE) {
+                    uiHandler.removeCallbacks(hideHudTask)
+                    hudBar.visibility = View.GONE
+                } else {
+                    toggleQr()
+                }
+                return true
+            }
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
                 val nextBuildup = !state.autoBuildup
                 applyState(
@@ -427,6 +479,7 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         uiHandler.removeCallbacksAndMessages(null)
         autoCaptureExecutor.shutdownNow()
+        makeExecutor.shutdownNow()
         webServer.stop()
         audioSynth.stop()
         rtspPlayer.release()
@@ -458,7 +511,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
         }
         qrPinHint = TextView(this).apply {
-            text = "Down toggles QR • PIN $pin"
+            text = "PIN $pin"
             setTextColor(Color.parseColor("#E2A45B"))
             textSize = 10f
             setPadding(0, dp(4), 0, 0)
@@ -468,9 +521,12 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(16), dp(14), dp(16), dp(14))
             background = pillBg(Color.parseColor("#D90D1117"), Color.parseColor("#2EFFFFFF"), dp(16))
+            // Only showQr brings it up, so a TV that is already set up opens on nothing but the yard
+            visibility = View.GONE
+            alpha = 0f
             addView(
                 TextView(context).apply {
-                    text = "Phone Setup & Remote"
+                    text = "Scan with your phone"
                     setTextColor(Color.parseColor("#F3F6FA"))
                     textSize = 13f
                     setTypeface(typeface, Typeface.BOLD)
@@ -498,17 +554,17 @@ class MainActivity : Activity() {
             alpha = 0f
         }
 
-        fun addBtn(label: String, accent: Boolean = false, onClick: () -> Unit) {
+        fun addBtn(label: String, onClick: () -> Unit): View {
             val tv = TextView(this).apply {
                 text = label
                 textSize = 12f
-                setTextColor(if (accent) Color.parseColor("#17120B") else Color.parseColor("#F3F6FA"))
-                setTypeface(typeface, if (accent) Typeface.BOLD else Typeface.NORMAL)
+                setTextColor(Color.parseColor("#F3F6FA"))
+                setTypeface(typeface, Typeface.NORMAL)
                 setPadding(dp(11), dp(8), dp(11), dp(8))
                 isFocusable = true
                 isFocusableInTouchMode = true
                 val idleBg = pillBg(
-                    if (accent) Color.parseColor("#E2A45B") else Color.parseColor("#14FFFFFF"),
+                    Color.parseColor("#14FFFFFF"),
                     Color.parseColor("#24FFFFFF"),
                     dp(10),
                 )
@@ -516,7 +572,7 @@ class MainActivity : Activity() {
                 background = idleBg
                 setOnFocusChangeListener { _, hasFocus ->
                     background = if (hasFocus) focusBg else idleBg
-                    setTextColor(if (hasFocus || accent) Color.parseColor("#17120B") else Color.parseColor("#F3F6FA"))
+                    setTextColor(if (hasFocus) Color.parseColor("#17120B") else Color.parseColor("#F3F6FA"))
                     if (hasFocus) showHud()
                 }
                 setOnClickListener { onClick(); showHud() }
@@ -527,17 +583,28 @@ class MainActivity : Activity() {
                     setMargins(dp(3), 0, dp(3), 0)
                 },
             )
+            return tv
         }
 
-        SnowPresets.ALL.forEach { p ->
-            addBtn(p.shortLabel) { applyState(p.apply(state), announce = true) }
+        val scenes = SnowPresets.ALL.map { p -> addBtn(p.shortLabel) { pickScene(p) }.apply { tag = p.id } }
+        addBtn("Gust") { renderer.triggerGust(0.95f, if (state.wind >= 0f) 1f else -1f) }
+        addBtn("Sound") {
+            applyState(state.copy(audioEnabled = !state.audioEnabled), announce = false)
+            showToast(if (state.audioEnabled) "Sound on" else "Sound off")
         }
-        addBtn("Gust", accent = true) { renderer.triggerGust(0.95f, if (state.wind >= 0f) 1f else -1f) }
-        addBtn("Day/Night") { cycleNightMode() }
-        addBtn("Split") { applyState(state.copy(splitCompare = !state.splitCompare), announce = false) }
-        addBtn("Audio") { applyState(state.copy(audioEnabled = !state.audioEnabled), announce = false); showToast(if (state.audioEnabled) "Audio on" else "Audio muted") }
-        addBtn("QR") { toggleQr() }
-        addBtn("New PIN") { rotatePin() }
+        addBtn("Phone") { toggleQr() }
+
+        val advanced = mutableListOf<View>()
+        addBtn("Advanced") {
+            val show = advanced.first().visibility != View.VISIBLE
+            advanced.forEach { it.visibility = if (show) View.VISIBLE else View.GONE }
+            // One screen width does not fit both
+            scenes.forEach { it.visibility = if (show) View.GONE else View.VISIBLE }
+        }
+        advanced += addBtn("Day/Night") { cycleNightMode() }
+        advanced += addBtn("Before/After") { applyState(state.copy(splitCompare = !state.splitCompare), announce = false) }
+        advanced += addBtn("New PIN") { rotatePin() }
+        advanced.forEach { it.visibility = View.GONE }
         return bar
     }
 

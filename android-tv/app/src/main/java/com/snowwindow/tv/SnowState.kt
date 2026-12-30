@@ -29,7 +29,16 @@ data class SnowState(
     val audioEnabled: Boolean = false,
     val windVolume: Float = 0.55f,
     val fireplaceVolume: Float = 0.35f,
+    val setupDone: Boolean = false,
+    val dynamicSnowfall: Boolean = false, // snowfall drifts between lighter and the chosen amount
 ) {
+    /** What the TV should draw right now. */
+    fun effective(nowMs: Long): SnowState =
+        if (dynamicSnowfall) copy(snowfall = snowfall * DynamicSnowfall.share(nowMs)) else this
+
+    /** First setup ends on a white yard. */
+    fun finishSetup(): SnowState = SnowPresets.byId("cozy")!!.apply(this).copy(setupDone = true)
+
     fun effectiveGroundSnow(nowMs: Long = System.currentTimeMillis()): Float {
         if (!autoBuildup || autoBuildupStartedAt <= 0L) return groundSnow
         val durationMs = (autoBuildupMinutes * 60_000f).coerceAtLeast(15_000f)
@@ -89,6 +98,8 @@ data class SnowState(
             audioEnabled = if (patch.has("audioEnabled")) patch.optBoolean("audioEnabled", audioEnabled) else audioEnabled,
             windVolume = optUnit("windVolume", windVolume),
             fireplaceVolume = optUnit("fireplaceVolume", fireplaceVolume),
+            setupDone = patch.optBoolean("setupDone", setupDone),
+            dynamicSnowfall = patch.optBoolean("dynamicSnowfall", dynamicSnowfall),
         )
     }
 
@@ -118,22 +129,32 @@ data class SnowState(
         put("audioEnabled", audioEnabled)
         put("windVolume", windVolume.toDouble())
         put("fireplaceVolume", fireplaceVolume.toDouble())
+        put("setupDone", setupDone)
+        put("dynamicSnowfall", dynamicSnowfall)
     }
 
     companion object {
-        const val CURRENT_SCHEMA_VERSION = 2
+        const val CURRENT_SCHEMA_VERSION = 3
 
         fun migrateLegacyState(
             loaded: SnowState,
             schemaVersion: Int,
-            @Suppress("UNUSED_PARAMETER") hasCustomTwin: Boolean,
+            hasCustomTwin: Boolean,
+            hasCamera: Boolean = false,
         ): SnowState {
-            if (schemaVersion >= CURRENT_SCHEMA_VERSION) return loaded
-            return loaded.copy(
-                autoNudgeFallback = false,
-                engineMode = "twin",
-                lightingAdapt = if (kotlin.math.abs(loaded.lightingAdapt - 0.75f) < 0.01f) 0.45f else loaded.lightingAdapt,
-            )
+            var s = loaded
+            if (schemaVersion < 2) {
+                s = s.copy(
+                    autoNudgeFallback = false,
+                    engineMode = "twin",
+                    lightingAdapt = if (kotlin.math.abs(s.lightingAdapt - 0.75f) < 0.01f) 0.45f else s.lightingAdapt,
+                )
+            }
+            if (schemaVersion < 3) {
+                // A TV already in use skips setup and keeps the look its owners chose
+                s = s.copy(setupDone = hasCustomTwin || hasCamera)
+            }
+            return s
         }
     }
 }

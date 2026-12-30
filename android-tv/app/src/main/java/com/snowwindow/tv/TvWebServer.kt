@@ -36,6 +36,10 @@ class TvWebServer(
         fun getRenderStatus(): JSONObject
         fun onTwinUpdated(slot: String)
         fun onDepthUpdated()
+        fun getPublicState(): JSONObject
+        fun getMakeStatus(): JSONObject
+        /** Starts "Make it snow" in the background. False if one is already running. */
+        fun makeItSnow(key: Pair<String, String>, keepKey: Boolean): Boolean
     }
 
     private fun sniffImageMime(bytes: ByteArray): String =
@@ -45,7 +49,7 @@ class TvWebServer(
             "image/jpeg"
         }
 
-    private fun buildTwinStatusJson(): JSONObject {
+    fun buildTwinStatusJson(): JSONObject {
         val dayFile = File(context.filesDir, "snow-twin.img")
         val nightFile = File(context.filesDir, "snow-twin-night.img")
         val depthFile = File(context.filesDir, "depth-map.img")
@@ -240,8 +244,9 @@ class TvWebServer(
                         "Cache-Control: no-cache\r\n" +
                         "Connection: keep-alive\r\n\r\n"
                     output.write(head.toByteArray(Charsets.US_ASCII))
-                    output.write("event: state\ndata: ${callbacks.getState().toJson()}\n\n".toByteArray(Charsets.UTF_8))
+                    output.write("event: state\ndata: ${callbacks.getPublicState()}\n\n".toByteArray(Charsets.UTF_8))
                     output.write("event: camera\ndata: ${callbacks.getCameraStatus()}\n\n".toByteArray(Charsets.UTF_8))
+                    output.write("event: make\ndata: ${callbacks.getMakeStatus()}\n\n".toByteArray(Charsets.UTF_8))
                     output.write("event: twin\ndata: ${buildTwinStatusJson()}\n\n".toByteArray(Charsets.UTF_8))
                     output.flush()
                     sseClients.add(output)
@@ -259,11 +264,11 @@ class TvWebServer(
                     }
                     sseClients.remove(output)
                 }
-                path == "/api/state" && method == "GET" -> sendJson(200, callbacks.getState().toJson())
+                path == "/api/state" && method == "GET" -> sendJson(200, callbacks.getPublicState())
                 path == "/api/state" && method == "POST" -> {
                     val patch = JSONObject(String(bodyBytes, Charsets.UTF_8))
-                    val next = callbacks.updateState(patch)
-                    sendJson(200, next.toJson())
+                    callbacks.updateState(patch)
+                    sendJson(200, callbacks.getPublicState())
                 }
                 path == "/api/gust" && method == "POST" -> {
                     callbacks.triggerGust()
@@ -272,11 +277,17 @@ class TvWebServer(
                 path == "/api/camera/status" && method == "GET" -> sendJson(200, callbacks.getCameraStatus())
                 path == "/api/camera/connect" && method == "POST" -> {
                     val body = JSONObject(String(bodyBytes, Charsets.UTF_8))
+                    val saved = vault.loadTapoConfig()
+                    val host = body.optString("host", "").trim()
+                    val username = body.optString("username", "").trim()
                     val cfg = TapoConfig(
-                        host = body.optString("host", "").trim(),
+                        host = host,
                         port = body.optInt("port", 554),
-                        username = body.optString("username", "").trim(),
-                        password = body.optString("password", ""),
+                        username = username,
+                        // The page never sees the saved password, so an empty box means "keep it"
+                        password = body.optString("password", "").ifEmpty {
+                            saved?.takeIf { it.host == host && it.username == username }?.password.orEmpty()
+                        },
                         stream = if (body.optString("stream") == "stream2") "stream2" else "stream1",
                         autoFallbackSubstream = body.optBoolean("autoFallbackSubstream", true),
                     )
@@ -288,6 +299,22 @@ class TvWebServer(
                     val jpg = callbacks.captureSnapshotJpeg()
                     if (jpg != null) send(200, "OK", "image/jpeg", jpg)
                     else sendJson(500, JSONObject().put("error", "No frame available yet."))
+                }
+                path == "/api/make" && method == "GET" -> sendJson(200, callbacks.getMakeStatus())
+                path == "/api/make" && method == "POST" -> {
+                    val body = if (bodyBytes.isNotEmpty()) JSONObject(String(bodyBytes, Charsets.UTF_8)) else JSONObject()
+                    val rawKey = body.optString("apiKey", "").trim()
+                    val key = if (rawKey.isNotEmpty()) {
+                        val provider = SecretUtils.detectProvider(rawKey)
+                            ?: return sendJson(400, JSONObject().put("error", "That doesn't look like a Gemini or OpenAI key. Check that you copied all of it."))
+                        provider to rawKey
+                    } else {
+                        vault.resolveApiKey() ?: return sendJson(400, JSONObject().put("error", "Paste a Gemini or OpenAI key first."))
+                    }
+                    if (!callbacks.makeItSnow(key, rawKey.isEmpty() || body.optBoolean("keepKey", true))) {
+                        return sendJson(409, JSONObject().put("error", "A picture is already being made. Give it a minute."))
+                    }
+                    sendJson(200, callbacks.getMakeStatus())
                 }
                 path == "/api/twin/status" && method == "GET" -> sendJson(200, buildTwinStatusJson())
                 path == "/api/twin/snow" && method == "GET" -> {

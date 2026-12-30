@@ -21,8 +21,8 @@ android {
         applicationId = "com.snowwindow.tv"
         minSdk = 26
         targetSdk = 34
-        versionCode = 12
-        versionName = "1.4.0"
+        versionCode = 13
+        versionName = "1.5.0"
     }
 
     if (hasReleaseSigning) {
@@ -67,4 +67,6 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.4.1")
     implementation("androidx.media3:media3-exoplayer-rtsp:1.4.1")
     testImplementation("junit:junit:4.13.2")
+    // The Android jar used for unit tests only has empty stand-ins for these classes
+    testImplementation("org.json:json:20240303")
 }

@@ -16,6 +16,7 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -184,6 +185,25 @@ class SnowRenderer(
     private var tapoFirstFrameSeen = false
     private var lastBgUpdateNs = 0L
 
+    // Pictures saved each hour while the camera works, shown when it does not
+    private val savedViews = SavedViews(File(context.filesDir, "saved-views"))
+    private val savedViewExecutor = Executors.newSingleThreadExecutor()
+    private val savedViewBusy = AtomicBoolean(false)
+    private val loadedView = AtomicReference<Pair<SavedViews.View, Bitmap>?>(null)
+    private var shownView: SavedViews.View? = null
+    private var viewTex = 0
+    private var viewFromTex = 0
+    private var viewFromFbo = 0
+    private var viewFadeStartNs = 0L
+    private var viewSettled = true
+    private var lastCameraFrameNs = 0L
+    private var steadySinceNs = 0L
+    private var lastViewCheckNs = 0L
+
+    /** True while a saved picture is on screen because no camera picture is arriving. */
+    @Volatile var showingSavedView: Boolean = false
+        private set
+
     private var startNs = System.nanoTime()
     private var lastNs = System.nanoTime()
     private var fallOffset = 0f
@@ -331,6 +351,13 @@ class SnowRenderer(
         measuredFps = 0f
         alignTex = createRgbaTex(alignW, alignH)
         alignFbo = createFbo(alignTex)
+
+        viewTex = createRgbaTex(1, 1)
+        viewFromTex = createRgbaTex(srcW, srcH)
+        viewFromFbo = createFbo(viewFromTex)
+        showingSavedView = false
+        shownView = null
+        lastViewCheckNs = 0L
 
         demoClearTex = createRgbaTex(1, 1)
         baseSnapTex = createRgbaTex(1, 1)
@@ -552,10 +579,12 @@ class SnowRenderer(
         val nowNs = System.nanoTime()
         val dt = ((nowNs - lastNs) / 1_000_000_000.0).toFloat().coerceIn(0.001f, 0.1f)
         val t = ((nowNs - startNs) / 1_000_000_000.0).toFloat()
+        // Time spent paused says nothing about the camera
+        if (nowNs - lastNs > 1_000_000_000L) lastCameraFrameNs = nowNs
         lastNs = nowNs
         trackFps(nowNs)
 
-        val st = state
+        val st = state.effective(System.currentTimeMillis())
         gustVelocity += (gustTarget - gustVelocity) * min(1f, dt * 3.8f)
         gustTarget *= exp(-dt * 1.15f)
 
@@ -578,10 +607,12 @@ class SnowRenderer(
                 surfaceTexture?.updateTexImage()
                 surfaceTexture?.getTransformMatrix(stMatrix)
                 sourceDirty = true
-                if (st.source == "tapo" && !tapoFirstFrameSeen) {
+                if (st.source == "tapo" && (!tapoFirstFrameSeen || showingSavedView)) {
                     tapoFirstFrameSeen = true
+                    showingSavedView = false
                     bgNeedsReset.set(true)
                 }
+                lastCameraFrameNs = nowNs
             } catch (_: Exception) {}
         }
 
@@ -599,10 +630,14 @@ class SnowRenderer(
         // The camera delivers fewer frames than the TV draws, and the demo only has a slow cloud sweep
         if (st.source != "tapo" && nowNs - lastSourceNs >= 66_000_000L) sourceDirty = true
 
+        if (updateSavedView(st, nowNs)) sourceDirty = true
+
         // Pass 1: Normalize current video source into sourceFbo (bottom-left UV = 0,0), only when it changed
         if (sourceDirty) {
             lastSourceNs = nowNs
-            if (st.source == "tapo") {
+            if (showingSavedView) {
+                drawSavedView(nowNs)
+            } else if (st.source == "tapo") {
                 GLES30.glUseProgram(srcOesProg)
                 GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
                 GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oesTex)
@@ -613,7 +648,7 @@ class SnowRenderer(
                 bindTex(0, demoClearTex, src2dProg, "u_tex")
                 GLES30.glUniform1f(loc(src2dProg, "u_time"), t)
             }
-            drawTo(sourceFbo, srcW, srcH)
+            if (!showingSavedView) drawTo(sourceFbo, srcW, srcH)
             downsampleTo(sourceTex, lowFbo)
             renderLightAverage(lowTex, liveAvgFbo)
         }
@@ -626,7 +661,7 @@ class SnowRenderer(
         }
 
         // Pass 2: Temporal background ping-pong FBO update (4 Hz cadence so GL_RGBA8 never stalls)
-        val hasRealSource = st.source != "tapo" || tapoFirstFrameSeen
+        val hasRealSource = st.source != "tapo" || tapoFirstFrameSeen || showingSavedView
         val resetPending = bgNeedsReset.get()
         var bgChanged = false
         if (hasRealSource && (resetPending || nowNs - lastBgUpdateNs >= 250_000_000L)) {
@@ -654,6 +689,7 @@ class SnowRenderer(
             if (resetNow) {
                 habitNeedsReset = true
                 detailSamples = 0
+                steadySinceNs = nowNs
             }
             if (resetNow || nowNs - lastDetailNs >= 1_000_000_000L) {
                 lastDetailNs = nowNs
@@ -662,6 +698,8 @@ class SnowRenderer(
             lastBgUpdateNs = nowNs
             bgChanged = true
         }
+
+        saveViewIfDue(st, nowNs)
 
         var maskChanged = false
         // Motion mask: live and background are compared at the SAME resolution. Comparing the sharper
@@ -750,6 +788,120 @@ class SnowRenderer(
         onAmbientUpdate?.invoke(st.wind, abs(gustVelocity))
     }
 
+    fun savedViewCount(): Int = savedViews.all().size
+
+    fun clearSavedViews() {
+        runInBackground { savedViews.clear() }
+    }
+
+    private fun runInBackground(work: () -> Unit): Boolean = try {
+        savedViewExecutor.execute {
+            try {
+                work()
+            } catch (e: Throwable) {
+                Log.w("SnowWindow", "Saved view failed: ${e.message}")
+            }
+        }
+        true
+    } catch (_: java.util.concurrent.RejectedExecutionException) {
+        false // already released
+    }
+
+    /**
+     * Without a camera picture, shows the saved one closest to the time of day. Changes fade in slowly enough for the
+     * background model to follow, so they do not count as movement and cut holes in the snow.
+     * Returns true when the source has to be redrawn.
+     */
+    private fun updateSavedView(st: SnowState, nowNs: Long): Boolean {
+        val cameraSilent = !tapoFirstFrameSeen || nowNs - lastCameraFrameNs > CAMERA_SILENT_NS
+        if (st.source != "tapo" || !cameraSilent) {
+            showingSavedView = false
+            shownView = null
+            return false
+        }
+        if ((lastViewCheckNs == 0L || nowNs - lastViewCheckNs >= 5_000_000_000L) && savedViewBusy.compareAndSet(false, true)) {
+            lastViewCheckNs = nowNs
+            val current = shownView
+            val started = runInBackground {
+                try {
+                    val next = savedViews.closest(System.currentTimeMillis())
+                    if (next != null && next != current) {
+                        BitmapFactory.decodeFile(next.file.absolutePath)?.let { bmp ->
+                            val flipped = flipAndCapBitmap(bmp)
+                            if (flipped !== bmp) bmp.recycle()
+                            loadedView.set(next to flipped)
+                        }
+                    }
+                } finally {
+                    savedViewBusy.set(false)
+                }
+            }
+            if (!started) savedViewBusy.set(false)
+        }
+        loadedView.getAndSet(null)?.let { (view, bmp) ->
+            if (showingSavedView || tapoFirstFrameSeen) {
+                // The slow average of the camera has no passing cars or people in it, unlike its last frame
+                GLES30.glUseProgram(blitProg)
+                bindTex(0, if (showingSavedView) sourceTex else steadyTex[steadyIdx], blitProg, "u_tex")
+                drawTo(viewFromFbo, srcW, srcH)
+                viewFadeStartNs = nowNs
+            } else {
+                viewFadeStartNs = nowNs - VIEW_FADE_NS
+                bgNeedsReset.set(true)
+            }
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, viewTex)
+            GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, bmp, 0)
+            bmp.recycle()
+            shownView = view
+            showingSavedView = true
+            viewSettled = false
+            return true
+        }
+        return showingSavedView && !viewSettled && nowNs - lastSourceNs >= 250_000_000L
+    }
+
+    private fun drawSavedView(nowNs: Long) {
+        val mix = ((nowNs - viewFadeStartNs).toFloat() / VIEW_FADE_NS).coerceIn(0f, 1f)
+        GLES30.glUseProgram(blitProg)
+        if (mix < 1f) {
+            bindTex(0, viewFromTex, blitProg, "u_tex")
+            drawTo(sourceFbo, srcW, srcH)
+            GLES30.glEnable(GLES30.GL_BLEND)
+            GLES30.glBlendFunc(GLES30.GL_CONSTANT_ALPHA, GLES30.GL_ONE_MINUS_CONSTANT_ALPHA)
+            GLES30.glBlendColor(0f, 0f, 0f, mix)
+        }
+        bindTex(0, viewTex, blitProg, "u_tex")
+        drawTo(sourceFbo, srcW, srcH)
+        GLES30.glDisable(GLES30.GL_BLEND)
+        viewSettled = mix >= 1f
+    }
+
+    /** Saves this hour's picture from the slow average, so nobody walking past is frozen into it. */
+    private fun saveViewIfDue(st: SnowState, nowNs: Long) {
+        if (st.source != "tapo" || !tapoFirstFrameSeen || showingSavedView) return
+        if (nowNs - lastCameraFrameNs > 2_000_000_000L || nowNs - steadySinceNs < STEADY_READY_NS) return
+        if (nowNs - lastViewCheckNs < 30_000_000_000L) return
+        lastViewCheckNs = nowNs
+        val wallMs = System.currentTimeMillis()
+        if (!savedViews.isDue(wallMs) || !savedViewBusy.compareAndSet(false, true)) return
+        val buf = ByteBuffer.allocateDirect(srcW * srcH * 4).order(ByteOrder.nativeOrder())
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, steadyFbo[steadyIdx])
+        GLES30.glReadPixels(0, 0, srcW, srcH, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, buf)
+        val started = runInBackground {
+            try {
+                val rgba = ByteArray(srcW * srcH * 4)
+                buf.rewind()
+                buf.get(rgba)
+                savedViews.save(encodeJpeg(buf), SavedViews.thumbnail(rgba, srcW, srcH), wallMs)
+                Log.i("SnowWindow", "Saved this hour's view (${savedViews.all().size} of 24)")
+            } finally {
+                savedViewBusy.set(false)
+            }
+        }
+        if (!started) savedViewBusy.set(false)
+    }
+
     private fun renderScene(st: SnowState, uvMap: FloatArray) {
         GLES30.glUseProgram(compProg)
         bindTex(0, sourceTex, compProg, "u_video")
@@ -822,6 +974,7 @@ class SnowRenderer(
     }
 
     fun release() {
+        savedViewExecutor.shutdown()
         oesSurface?.release()
         oesSurface = null
         surfaceTexture?.release()
@@ -841,30 +994,35 @@ class SnowRenderer(
         return try {
             val buf = ByteBuffer.allocateDirect(srcW * srcH * 4).order(ByteOrder.nativeOrder())
             GLES30.glReadPixels(0, 0, srcW, srcH, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, buf)
-            val pixels = IntArray(srcW * srcH)
-            val outPixels = IntArray(srcW * srcH)
-            buf.rewind()
-            buf.asIntBuffer().get(pixels)
-            for (y in 0 until srcH) {
-                val srcOff = y * srcW
-                val dstOff = (srcH - 1 - y) * srcW
-                for (x in 0 until srcW) {
-                    val c = pixels[srcOff + x]
-                    val r = c and 0xFF
-                    val g = (c shr 8) and 0xFF
-                    val b = (c shr 16) and 0xFF
-                    val a = (c shr 24) and 0xFF
-                    outPixels[dstOff + x] = (a shl 24) or (r shl 16) or (g shl 8) or b
-                }
-            }
-            val bmp = Bitmap.createBitmap(outPixels, srcW, srcH, Bitmap.Config.ARGB_8888)
-            val baos = ByteArrayOutputStream()
-            bmp.compress(Bitmap.CompressFormat.JPEG, 92, baos)
-            bmp.recycle()
-            baos.toByteArray()
+            encodeJpeg(buf)
         } catch (_: Exception) {
             null
         }
+    }
+
+    /** [buf] holds a source-sized picture as read from the GPU, bottom row first. */
+    private fun encodeJpeg(buf: ByteBuffer): ByteArray {
+        val pixels = IntArray(srcW * srcH)
+        val outPixels = IntArray(srcW * srcH)
+        buf.rewind()
+        buf.asIntBuffer().get(pixels)
+        for (y in 0 until srcH) {
+            val srcOff = y * srcW
+            val dstOff = (srcH - 1 - y) * srcW
+            for (x in 0 until srcW) {
+                val c = pixels[srcOff + x]
+                val r = c and 0xFF
+                val g = (c shr 8) and 0xFF
+                val b = (c shr 16) and 0xFF
+                val a = (c shr 24) and 0xFF
+                outPixels[dstOff + x] = (a shl 24) or (r shl 16) or (g shl 8) or b
+            }
+        }
+        val bmp = Bitmap.createBitmap(outPixels, srcW, srcH, Bitmap.Config.ARGB_8888)
+        val baos = ByteArrayOutputStream()
+        bmp.compress(Bitmap.CompressFormat.JPEG, 92, baos)
+        bmp.recycle()
+        return baos.toByteArray()
     }
 
     private fun cacheBaseEdgesFromBitmap(bmpBottomUp: Bitmap) {
@@ -1079,6 +1237,10 @@ class SnowRenderer(
     }
 
     companion object {
+        private const val CAMERA_SILENT_NS = 10_000_000_000L
+        private const val VIEW_FADE_NS = 60_000_000_000L
+        private const val STEADY_READY_NS = 180_000_000_000L
+
         private const val FULLSCREEN_VERT = """#version 300 es
 precision highp float;
 out vec2 v_uv;

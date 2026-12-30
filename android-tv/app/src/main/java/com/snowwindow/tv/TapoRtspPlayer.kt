@@ -3,6 +3,7 @@ package com.snowwindow.tv
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
 import androidx.annotation.OptIn
@@ -39,6 +40,9 @@ class TapoRtspPlayer(
     @Volatile var status: String = "disconnected"
         private set
     @Volatile var lastError: String = ""
+        private set
+    /** When the picture last came up, or 0 while there is none. */
+    @Volatile var liveSinceMs: Long = 0L
         private set
     @Volatile var videoWidth: Int = 1280
         private set
@@ -122,6 +126,7 @@ class TapoRtspPlayer(
             put("videoWidth", videoWidth)
             put("videoHeight", videoHeight)
             put("lastError", SecretUtils.scrubSecrets(lastError))
+            put("message", PlainWords.camera(status, SecretUtils.scrubSecrets(lastError)))
         }
     }
 
@@ -176,6 +181,7 @@ class TapoRtspPlayer(
                 when (playbackState) {
                     Player.STATE_READY -> {
                         reconnectAttempt = 0
+                        if (status != "live") liveSinceMs = SystemClock.elapsedRealtime()
                         status = "live"
                         lastError = ""
                         Log.i(TAG, "RTSP live (${cfg.redactedUrl(activeStream)})")

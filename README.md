@@ -14,11 +14,12 @@ Built specifically for **Sony Bravia 4K UR2** (Android TV 9 / API 28) and **Sony
 - **1080p → Sony X1/XR 4K Upscale:** OpenGL ES 3.0 composite shader with aspect-ratio cover UV cropping + **3,200 tumbling, wind-swirled instanced snowflakes** in a single draw call (velocity-aligned shutter motion blur, power-law depth stratification with soft near-lens bokeh, 5-tap wide porch-light/streetlight halos, muted dark night sky) + optional **3D depth map occlusion** + crystalline window frost.
 - **Day + Night Snow Twins & Native Screensaver:** Supports separate Day and Night Snow Twin slots (`auto` / `day` / `night` crossfade), **persistent `state.json`** across TV restarts, and a native **`DreamService` screensaver** selectable under **Settings → System → Ambient Mode / Screen Saver → Snow Window**.
 - **No Typing Passwords With a TV Remote:** Serves a mobile setup & couch remote with **live Server-Sent Events (SSE)** sync, **QR code + 4-digit Pairing PIN** (`PinGuard` constant-time checks with 60s per-IP lockout after 6 wrong attempts, HTTP `429`), and D-pad **New PIN** rotation.
+- **Works Without the Camera:** While the camera is connected and the app or screensaver is on screen, the TV keeps one picture per hour of the day (at most 24, about 10 MB, never leaving the TV). If the camera goes silent, the picture closest to the current time takes over, with the snow still falling, until the camera returns.
 - **Built-In Demo Backyard:** Launches immediately with pixel-locked **Day** and **Night** snowy backyard demo assets before you even connect a camera.
 
 ### Install the APK via ADB (~2 minutes per TV)
 
-1. Download **`snow-window-tv-v1.4.0.apk`** from the [GitHub Releases](https://github.com/noahsw/snow-window/releases) page (built automatically by GitHub Actions on every `v*` tag with a persistent release signing key so future versions upgrade in place without wiping your settings or Snow Twins).
+1. Download **`snow-window-tv-<version>.apk`** from the [GitHub Releases](https://github.com/noahsw/snow-window/releases) page (built automatically by GitHub Actions on every `v*` tag with a persistent release signing key so future versions upgrade in place without wiping your settings or Snow Twins).
 2. On your Sony TV:
    - Go to **Settings → System → About → Android TV OS build** and press **OK 7 times** to unlock Developer Options.
    - Open **Settings → System → Developer Options** and enable **USB debugging** (and **Network debugging** if shown).
@@ -27,20 +28,28 @@ Built specifically for **Sony Bravia 4K UR2** (Android TV 9 / API 28) and **Sony
    ```bash
    adb connect <tv-ip>:5555
    # Accept the "Allow USB debugging?" prompt on your Sony TV screen
-   adb install -r snow-window-tv-v1.4.0.apk
+   adb install -r snow-window-tv-<version>.apk
    ```
 4. Launch **Snow Window** from your Sony TV app row (or choose **Snow Window** as your Sony TV Screensaver under **Settings → System → Ambient Mode / Screen Saver**).
-5. Scan the **QR code** shown on your TV with your phone to:
-   - Connect your **Tapo C120** (*Camera Settings → Advanced Settings → Camera Account* in the Tapo app), and
-   - Create your **Day & optional Night AI Snow Twins** (defaults to **Auto** slot matching current lighting, shows the live frame alongside the generated Snow Twin preview, RAM-only default, encrypted local vault option, optional 2-image hard-capped Auto-Capture, or free manual upload), plus an optional **1-click 3D Depth Map (~3¢)** so distant snow falls *behind* trees, houses, and railings.
+5. Set it up from your phone in three steps:
+   1. **Scan the code** on the TV.
+   2. **Choose your view:** your own camera or the demo yard. For a Tapo camera, the address is under *Device Info* and the user name and password are under *Advanced Settings → Camera Account* in the Tapo app.
+   3. **Make it snow:** paste a Gemini or OpenAI key and tap once. The TV makes the snowy picture and the depth picture. If you let it keep the key, it makes the matching night (or day) picture by itself later.
 
-### Sony TV Remote Shortcuts
-- **Left / Right:** Cycle weather presets (`Light Flurries`, `Cozy Snow`, `Heavy Drift`, `Blizzard Buildup`, `Morning After`)
-- **Center / OK:** Trigger an immediate **Wind Gust**
-- **Up / Menu:** Open the D-pad quick bar (Presets, Gust, Day/Night, Split Before/After, Audio, Phone QR, New PIN)
-- **Down:** Toggle the phone pairing QR code & 4-digit PIN
-- **Play / Pause:** Start/pause *Blizzard Buildup*
-- **Back:** Dismiss overlay (press twice to exit)
+### Everyday Use
+
+Once set up, there is nothing to operate. The TV keeps the scene you pick, day and night.
+
+- **Dynamic snowfall** on the phone page lets the snow drift between lighter and heavier by itself. It is off by default. Only the falling snow changes, and it never gets heavier than the scene you picked.
+- Tune the look under **Advanced → Fine tuning**.
+
+### TV Remote
+- **Left / Right:** Pick another scene
+- **Center / OK:** A gust of wind
+- **Up / Menu:** Quick bar (scenes, Gust, Sound, Phone, and an Advanced button for Day/Night, Before/After and New PIN)
+- **Down:** Show or hide the phone code and PIN
+- **Play / Pause:** Start or stop *Blizzard Buildup*
+- **Back:** Close what is open (press twice to exit)
 
 ### Build the Android TV APK From Source
 Requires JDK 17+, Android SDK Platform 34, and Gradle 8.8:
@@ -85,7 +94,7 @@ Since a mounted Tapo C120 stays pointed at the same scene, you only generate **o
 
 Built safe for a **public GitHub repository** — zero embedded keys, zero telemetry:
 
-1. **Use Once & Forget (Default — RAM-only):** Pasting a Gemini (`AIza…`) or OpenAI (`sk-…`) key in either the Web Snow Twin Wizard or the TV companion page uses it in memory for that single image call and discards it immediately — never written to disk, browser `localStorage`, or cookies.
+1. **Use Once & Forget (RAM-only):** This is the default in the Web Snow Twin Wizard. On the TV, setup offers to keep the key so the second picture can follow by itself; untick that box to use the key once. A Gemini (`AIza…`) or OpenAI (`sk-…`) key used once is held in memory for that one job and discarded immediately — never written to disk, browser `localStorage`, or cookies.
 2. **Optional Encrypted Local Vault (AES-256-GCM):** Opting into saving stores keys encrypted in `data/secrets.enc.json` (master key in `data/.vault-key`, owner-only `0600` permissions) on the host, or inside app-private encrypted storage on the TV.
 3. **Optional `.env` / CLI Setup (Web Studio):** Run `npm run setup` for hidden masked terminal entry writing `.env` (`0600`), or copy `.env.example` to `.env`.
 4. **Access Controls & Rate Limiting:** On the web server, `GET/POST/DELETE /api/secrets` are strictly **loopback-only** (`127.0.0.1` / `::1`, no proxy headers — LAN clients get `403`). On the Android TV app, all `/api/*` endpoints require the **4-digit Pairing PIN** with constant-time comparison and per-IP 60s lockout (`HTTP 429`) after 6 wrong attempts, plus one-click D-pad **New PIN** rotation.
