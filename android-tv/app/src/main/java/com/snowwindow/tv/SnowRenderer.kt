@@ -607,7 +607,8 @@ class SnowRenderer(
         lastNs = nowNs
         trackFps(nowNs)
 
-        val st = state.effective(System.currentTimeMillis())
+        val chosen = state
+        val st = chosen.effective(System.currentTimeMillis())
         gustVelocity += (gustTarget - gustVelocity) * min(1f, dt * 3.8f)
         gustTarget *= exp(-dt * 1.15f)
 
@@ -766,13 +767,14 @@ class SnowRenderer(
         val uvMap = computeCoverUv(srcW.toFloat(), srcH.toFloat())
 
         // Pass 3: The snowy scene changes only with the camera, the settings or slow fades, so it is kept in a
-        // texture and redrawn when needed. Only the falling snow is drawn every frame.
-        val sceneDue = scenePending || !sceneReady || st != lastSceneState || nowNs - lastSceneNs >= 100_000_000L
+        // texture and redrawn when needed. Only the falling snow is drawn every frame. It is compared with the chosen
+        // settings, because Dynamic snowfall changes the drawn snowfall on every frame.
+        val sceneDue = scenePending || !sceneReady || chosen != lastSceneState || nowNs - lastSceneNs >= 100_000_000L
         if (sceneDue) {
             renderScene(st, uvMap)
             sceneReady = true
             lastSceneNs = nowNs
-            lastSceneState = st
+            lastSceneState = chosen
         }
         scenePending = maskChanged && !sceneDue
         GLES30.glUseProgram(blitProg)
