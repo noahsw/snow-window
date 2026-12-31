@@ -852,6 +852,10 @@ setInterval(() => {
   if (!state || !sse || sse.readyState !== 1) start();
   else api('/api/state').then(applyServerState).catch(() => {});
 }, 20000);
+// The live connection can go quiet without closing, so the end of a picture is asked for as well
+setInterval(() => {
+  if (making() && !document.hidden) refreshAll().catch(() => {});
+}, 5000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && pin && $('pinCard').classList.contains('hidden')) start(); });
 </script>
 </body>

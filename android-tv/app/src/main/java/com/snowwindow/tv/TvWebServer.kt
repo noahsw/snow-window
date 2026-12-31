@@ -248,13 +248,16 @@ class TvWebServer(
                         "Content-Type: text/event-stream; charset=utf-8\r\n" +
                         "Cache-Control: no-cache\r\n" +
                         "Connection: keep-alive\r\n\r\n"
-                    output.write(head.toByteArray(Charsets.US_ASCII))
-                    output.write("event: state\ndata: ${callbacks.getPublicState()}\n\n".toByteArray(Charsets.UTF_8))
-                    output.write("event: camera\ndata: ${callbacks.getCameraStatus()}\n\n".toByteArray(Charsets.UTF_8))
-                    output.write("event: make\ndata: ${callbacks.getMakeStatus()}\n\n".toByteArray(Charsets.UTF_8))
-                    output.write("event: twin\ndata: ${buildTwinStatusJson()}\n\n".toByteArray(Charsets.UTF_8))
-                    output.flush()
-                    sseClients.add(output)
+                    synchronized(output) {
+                        // Added first, so a change during these lines is sent after them instead of being missed
+                        sseClients.add(output)
+                        output.write(head.toByteArray(Charsets.US_ASCII))
+                        output.write("event: state\ndata: ${callbacks.getPublicState()}\n\n".toByteArray(Charsets.UTF_8))
+                        output.write("event: camera\ndata: ${callbacks.getCameraStatus()}\n\n".toByteArray(Charsets.UTF_8))
+                        output.write("event: make\ndata: ${callbacks.getMakeStatus()}\n\n".toByteArray(Charsets.UTF_8))
+                        output.write("event: twin\ndata: ${buildTwinStatusJson()}\n\n".toByteArray(Charsets.UTF_8))
+                        output.flush()
+                    }
                     // Keep thread alive with periodic SSE keepalive comments until disconnect
                     while (running && !socket.isClosed) {
                         try {
